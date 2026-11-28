@@ -118,3 +118,11 @@
 .hue-track::-webkit-slider-thumb { appearance: none; width: 20px; height: 20px; border-radius: 50%; background: hsl(var(--background)); border: 2px solid hsl(var(--foreground)); box-shadow: 0 1px 5px rgba(0,0,0,.25); }
 .hue-track::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: hsl(var(--background)); border: 2px solid hsl(var(--foreground)); box-shadow: 0 1px 5px rgba(0,0,0,.25); }
 .sl-picker { touch-action: none; background-image: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent); }
+
+html, body {
+  touch-action: pan-x pan-y;
+  overscroll-behavior-y: none;
+}
+input, textarea, select {
+  font-size: 16px !important;
+}
