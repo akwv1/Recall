@@ -181,8 +181,12 @@ function RecallApp() {
               <HelpCircle size={17} />
             </button>
             <button type="button" onClick={() => setScreen('profile')} aria-label="Open profile" data-testid="button-profile"
-              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-secondary font-serif text-sm font-semibold hover:border-primary/40 ${screen === 'profile' ? 'ring-2 ring-primary/30' : ''}`}>
-              {(vault.profile.displayName.trim()[0] || 'R').toUpperCase()}
+              className={`flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border bg-secondary font-serif text-sm font-semibold hover:border-primary/40 ${screen === 'profile' ? 'ring-2 ring-primary/30' : ''}`}>
+              {vault.profile.avatar ? (
+                <img src={vault.profile.avatar} alt={vault.profile.displayName} className="h-full w-full object-cover" />
+              ) : (
+                (vault.profile.displayName.trim() || 'R').toUpperCase()
+              )}
             </button>
           </div>
         </header>
