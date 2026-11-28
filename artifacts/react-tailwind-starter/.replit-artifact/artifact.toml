@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "React + Tailwind Starter"
+description = "A clean React and Tailwind starter app with lucide-react icons, ready to customize."
+version = "1.0.0"
+id = "artifacts/react-tailwind-starter"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 20790
+
+[services.development]
+run = "pnpm --filter @workspace/react-tailwind-starter run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/react-tailwind-starter", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/react-tailwind-starter/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "20790"
+BASE_PATH = "/"
