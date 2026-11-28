@@ -253,7 +253,7 @@ function RecallApp() {
                   accept="image/*"
                   className="hidden"
                   onChange={async (e) => {
-                    const file = e.target.files?.;
+                    const file = e.target.files?.[0];
                     if (!file) return;
                     const dataUrl = await compressImage(file);
                     updateProfile({ avatar: dataUrl });
@@ -278,7 +278,7 @@ function RecallApp() {
                       accept="image/*"
                       className="hidden"
                       onChange={async (e) => {
-                        const file = e.target.files?.;
+                        const file = e.target.files?.[0];
                         if (!file) return;
                         const dataUrl = await compressImage(file);
                         updateProfile({ avatar: dataUrl });
