@@ -1,10 +1,11 @@
+import { TutorialModal } from "./components/TutorialModal";
 import { InstallBanner } from "./components/InstallBanner";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Route, Switch, Router as WouterRouter, useLocation } from 'wouter';
 import {
   Archive, ArrowLeft, ArrowUpRight, CalendarDays, Check, ChevronDown, Clock3, ExternalLink,
   FileDown, FileUp, Filter, ImagePlus, Link2, Moon, Pencil, Plus, Search, Shuffle, Sun,
-  Tag as TagIcon, Trash2, X, BookOpen, Inbox, Sparkles, RotateCcw, ChevronUp, Clock,
+  Tag as TagIcon, Trash2, X, BookOpen, Inbox, Sparkles, RotateCcw, ChevronUp, Clock, HelpCircle,
 } from 'lucide-react';
 import {
   archiveExpired, autoTag, COLORS, compressImage, expiryFor, KeepFor, momentNow, parseBackup,
@@ -28,6 +29,9 @@ function RecallApp() {
   const [screen, setScreen] = useState<Screen>('now');
   const [moment, setMoment] = useState<string>(() => momentNow(readVault().moments));
   const [captureOpen, setCaptureOpen] = useState(false);
+  const [tutorialOpen, setTutorialOpen] = useState(
+  () => localStorage.getItem("recall_tutorial_seen") !== "1"
+);
   const [editItem, setEditItem] = useState<SavedItem | null>(null);
   const [surprise, setSurprise] = useState<SavedItem | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -160,14 +164,26 @@ function RecallApp() {
       <div className="mx-auto min-h-[100dvh] w-full max-w-md px-5">
         <header className="flex items-center justify-between pb-7 pt-6">
           <button type="button" onClick={() => setScreen('now')} className="flex items-center gap-2.5 text-left" aria-label="Recall home" data-testid="button-home">
-            <span className="flex h-9 w-9 items-center justify-center rounded-[13px] bg-primary text-primary-foreground"><Sparkles size={17} strokeWidth={1.8} /></span>
+            <img
+              src="/apple-touch-icon.png"
+              alt="Recall"
+              className="h-9 w-9 rounded-[13px] border border-border object-cover shadow-xs"
+            />
             <span className="font-serif text-[22px] font-semibold tracking-[-.04em]">Recall</span>
           </button>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <span className="hidden text-xs text-muted-foreground sm:block">{vault.profile.displayName}</span>
+            <button
+              type="button"
+              onClick={() => setTutorialOpen(true)}
+              aria-label="How Recall works"
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground transition"
+            >
+              <HelpCircle size={17} />
+            </button>
             <button type="button" onClick={() => setScreen('profile')} aria-label="Open profile" data-testid="button-profile"
               className={`flex h-10 w-10 items-center justify-center rounded-full border border-border bg-secondary font-serif text-sm font-semibold hover:border-primary/40 ${screen === 'profile' ? 'ring-2 ring-primary/30' : ''}`}>
-              {(vault.profile.displayName.trim()[0] || 'R').toUpperCase()}
+              {(vault.profile.displayName.trim() || 'R').toUpperCase()}
             </button>
           </div>
         </header>
@@ -313,6 +329,7 @@ function RecallApp() {
       {pendingDelete && <ConfirmDialog title="Delete this memory?" text="It will be removed from this device for good." onCancel={() => setPendingDelete(null)} onConfirm={() => deleteItem(pendingDelete)} />}
       {confirmAction && <ConfirmDialog title={confirmAction.title} text={confirmAction.text} confirmLabel={confirmAction.confirmLabel} onCancel={() => { setConfirmAction(null); if (importRef.current) importRef.current.value = ''; }} onConfirm={() => { const action = confirmAction.run; setConfirmAction(null); void action(); }} />}
       {toast && <div role="status" className="fixed bottom-24 left-1/2 z-[80] -translate-x-1/2 rounded-full bg-foreground px-4 py-2.5 text-xs font-medium text-background shadow-lg" data-testid="status-toast">{toast}</div>}
+   <TutorialModal open={tutorialOpen} onClose={() => setTutorialOpen(false)} />
     </main>
   );
 }
