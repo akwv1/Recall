@@ -1,278 +1,535 @@
-import { type ReactNode } from 'react';
-import { useState } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { ErrorBoundary } from '@/components/error-boundary';
-import { Toaster } from '@/components/ui/toaster';
-import { TooltipProvider } from '@/components/ui/tooltip';
-import NotFound from '@/pages/not-found';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Route, Switch, Router as WouterRouter, useLocation } from 'wouter';
 import {
-  ArrowDown,
-  ArrowRight,
-  Braces,
-  Check,
-  ChevronRight,
-  Code2,
-  Copy,
-  Layers3,
-  PackageCheck,
-  Sparkles,
-  Terminal,
-  Zap,
+  Archive, ArrowLeft, ArrowUpRight, CalendarDays, Check, ChevronDown, Clock3, ExternalLink,
+  FileDown, FileUp, Filter, ImagePlus, Link2, Moon, Pencil, Plus, Search, Shuffle, Sun,
+  Tag as TagIcon, Trash2, X, BookOpen, Inbox, Sparkles, RotateCcw,
 } from 'lucide-react';
 import {
-  Route,
-  Switch,
-  useLocation,
-  Router as WouterRouter,
-} from 'wouter';
+  archiveExpired, autoTag, COLORS, compressImage, expiryFor, KeepFor, MOMENTS, momentNow, parseBackup,
+  Moment, persistVault, Profile, readVault, readableColor, safeUrl, SavedItem, Tag, Theme, Vault,
+} from '@/lib/recall';
 
-const queryClient = new QueryClient();
+type Screen = 'now' | 'saved' | 'profile' | 'tags';
+type Mode = 'note' | 'link' | 'photo';
+const keepOptions: { value: KeepFor; label: string }[] = [
+  { value: '24h', label: '24 hours' }, { value: '7d', label: '7 days' }, { value: 'forever', label: 'Forever' },
+];
+const momentLabel: Record<Moment, string> = {
+  'Morning Briefing': 'Morning briefing', 'Out & Running Errands': 'Out & running errands',
+  'Free 15 Mins': 'Free 15 mins', Weekend: 'Weekend',
+};
+function id() { return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`; }
+function dateLabel() { return new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date()); }
 
-function Home() {
-  const [manager, setManager] = useState<'npm' | 'pnpm' | 'yarn'>('npm');
-  const [copied, setCopied] = useState(false);
-  const installCommand = manager === 'npm'
-    ? 'npm install'
-    : manager === 'pnpm'
-      ? 'pnpm install'
-      : 'yarn';
+function RecallApp() {
+  const [vault, setVault] = useState<Vault>(() => readVault());
+  const [screen, setScreen] = useState<Screen>('now');
+  const [moment, setMoment] = useState<Moment>(() => momentNow());
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [editItem, setEditItem] = useState<SavedItem | null>(null);
+  const [surprise, setSurprise] = useState<SavedItem | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [toast, setToast] = useState('');
+  const [archivedView, setArchivedView] = useState(false);
+  const [query, setQuery] = useState('');
+  const [filterTag, setFilterTag] = useState('');
+  const [tagDraft, setTagDraft] = useState<Tag | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+  const [importMessage, setImportMessage] = useState('');
+  const importRef = useRef<HTMLInputElement>(null);
+  const [location, setLocation] = useLocation();
 
-  async function copyCommand() {
-    try {
-      await navigator.clipboard.writeText(installCommand);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      setCopied(false);
+  const notify = (message: string) => { setToast(message); window.setTimeout(() => setToast(''), 2800); };
+  const updateVault = (next: Vault, message?: string) => {
+    if (!persistVault(next)) { notify('Your browser storage is full. Remove a photo or export a backup, then try again.'); return false; }
+    setVault(next); if (message) notify(message); return true;
+  };
+  useEffect(() => {
+    const cleaned = archiveExpired(vault.items);
+    if (cleaned.some((item, index) => item !== vault.items[index])) updateVault({ ...vault, items: cleaned });
+    // The initial scan runs once; expiration is also checked on a regular cadence below.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    const timer = window.setInterval(() => setVault(previous => {
+      const cleaned = archiveExpired(previous.items);
+      if (cleaned.every((item, i) => item === previous.items[i])) return previous;
+      const next = { ...previous, items: cleaned }; persistVault(next); return next;
+    }), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  useEffect(() => { document.documentElement.classList.toggle('dark', vault.profile.theme === 'dark'); }, [vault.profile.theme]);
+  useEffect(() => {
+    if (!location || location === '/') return;
+    setLocation('/');
+  }, [location, setLocation]);
+
+  const activeItems = useMemo(() => vault.items.filter(item => !item.archivedAt), [vault.items]);
+  const archivedItems = useMemo(() => vault.items.filter(item => !!item.archivedAt), [vault.items]);
+  const nowItems = activeItems.filter(item => {
+    const tag = vault.tags.find(entry => entry.id === item.tagId);
+    return Boolean(tag?.contextMoments.includes(moment));
+  });
+  const filteredItems = (archivedView ? archivedItems : activeItems).filter(item => {
+    const search = `${item.title} ${item.text || ''} ${item.url || ''}`.toLowerCase();
+    return (!query || search.includes(query.toLowerCase())) && (!filterTag || item.tagId === filterTag);
+  });
+
+  function addItem(item: Omit<SavedItem, 'id' | 'createdAt'>) {
+    const nextItem: SavedItem = { ...item, id: id(), createdAt: new Date().toISOString() };
+    if (updateVault({ ...vault, items: [nextItem, ...vault.items] }, 'Saved to your vault.')) setCaptureOpen(false);
+  }
+  function archiveItem(item: SavedItem, reason = 'done') {
+    updateVault({ ...vault, items: vault.items.map(current => current.id === item.id
+      ? { ...current, archivedAt: new Date().toISOString(), archivedReason: reason } : current) }, reason === 'done' ? 'Tucked away. Nice work.' : 'Moved to archive.');
+  }
+  function restoreItem(item: SavedItem) {
+    updateVault({ ...vault, items: vault.items.map(current => current.id === item.id
+      ? { ...current, archivedAt: undefined, archivedReason: undefined, expiresAt: expiryFor(current.keepFor) } : current) }, 'Back in your active vault.');
+  }
+  function deleteItem(itemId: string) {
+    updateVault({ ...vault, items: vault.items.filter(item => item.id !== itemId) }, 'Permanently deleted.');
+    setPendingDelete(null);
+  }
+  function saveEdit(item: SavedItem) {
+    updateVault({ ...vault, items: vault.items.map(current => current.id === item.id ? item : current) }, 'Changes saved.');
+    setEditItem(null);
+  }
+  function updateProfile(patch: Partial<Profile>) {
+    updateVault({ ...vault, profile: { ...vault.profile, ...patch } });
+  }
+  function exportBackup() {
+    const blob = new Blob([JSON.stringify({ version: 1, vault }, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob); const anchor = document.createElement('a');
+    anchor.href = url; anchor.download = `recall-backup-${new Date().toISOString().slice(0, 10)}.json`; anchor.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  async function importBackup(file?: File) {
+    if (!file) return;
+    if (!window.confirm('Importing a backup replaces the memories, tags, and settings currently saved on this device. Export your current vault first if you want to keep a copy. Continue?')) {
+      if (importRef.current) importRef.current.value = '';
+      return;
     }
+    try {
+      const next = parseBackup(JSON.parse(await file.text()) as unknown);
+      if (updateVault(next)) { setImportMessage('Backup restored successfully.'); setVault(next); }
+    } catch (error) { setImportMessage(error instanceof Error ? error.message : 'Could not read this backup.'); }
+    if (importRef.current) importRef.current.value = '';
+  }
+  function clearArchived() {
+    if (!archivedItems.length) { notify('Your archive is already clear.'); return; }
+    if (window.confirm(`Permanently delete ${archivedItems.length} archived ${archivedItems.length === 1 ? 'memory' : 'memories'}?`)) {
+      updateVault({ ...vault, items: activeItems }, 'Archived memories cleared.');
+    }
+  }
+  function saveTag(tag: Tag) {
+    const exists = vault.tags.some(current => current.id === tag.id);
+    const tags = exists ? vault.tags.map(current => current.id === tag.id ? tag : current) : [...vault.tags, tag];
+    if (updateVault({ ...vault, tags }, exists ? 'Tag updated.' : 'Tag created.')) setTagDraft(null);
+  }
+  function removeTag(tagId: string) {
+    if (!window.confirm('Delete this tag? Saved memories will stay in your vault without a tag.')) return;
+    updateVault({ ...vault, tags: vault.tags.filter(tag => tag.id !== tagId), items: vault.items.map(item => item.tagId === tagId ? { ...item, tagId: undefined } : item) }, 'Tag removed.');
+    if (filterTag === tagId) setFilterTag('');
+  }
+  function surpriseMe() {
+    if (!activeItems.length) { notify('Save a memory first and it can surprise you later.'); return; }
+    setSurprise(activeItems[Math.floor(Math.random() * activeItems.length)]);
   }
 
   return (
-    <main className="min-h-[100dvh] overflow-hidden bg-background">
-      <div className="relative">
-        <div aria-hidden="true" className="grid-paper pointer-events-none absolute inset-x-0 top-0 h-[760px]" />
-        <header className="relative z-10 mx-auto flex max-w-7xl items-center justify-between px-5 py-5 sm:px-8 lg:px-12">
-          <a href="#top" className="group flex items-center gap-2.5" data-testid="link-home">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-foreground text-background transition-transform group-hover:-rotate-6">
-              <Braces size={19} strokeWidth={2.2} />
-            </span>
-            <span className="font-serif text-[17px] font-extrabold tracking-[-0.055em]">starter<span className="text-primary">/</span></span>
-          </a>
-          <nav className="hidden items-center gap-8 text-[13px] font-medium text-muted-foreground md:flex" aria-label="Main navigation">
-            <a href="#included" className="transition-colors hover:text-foreground" data-testid="link-included">What’s inside</a>
-            <a href="#quickstart" className="transition-colors hover:text-foreground" data-testid="link-quickstart">Quick start</a>
-          </nav>
-          <a href="#quickstart" className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-4 py-2.5 text-[12px] font-semibold text-foreground shadow-xs transition-all hover:-translate-y-0.5 hover:border-primary/40" data-testid="link-get-started">
-            Get started <ArrowRight size={14} />
-          </a>
+    <main className="app-shell min-h-[100dvh] pb-28">
+      <div className="mx-auto min-h-[100dvh] w-full max-w-md px-5">
+        <header className="flex items-center justify-between pb-7 pt-6">
+          <button type="button" onClick={() => setScreen('now')} className="flex items-center gap-2.5 text-left" aria-label="Recall home" data-testid="button-home">
+            <span className="flex h-9 w-9 items-center justify-center rounded-[13px] bg-primary text-primary-foreground"><Sparkles size={17} strokeWidth={1.8} /></span>
+            <span className="font-serif text-[22px] font-semibold tracking-[-.04em]">Recall</span>
+          </button>
+          <div className="flex items-center gap-3">
+            <span className="hidden text-xs text-muted-foreground sm:block">{vault.profile.displayName}</span>
+            <button type="button" onClick={() => setScreen('profile')} aria-label="Open profile" data-testid="button-profile"
+              className={`flex h-10 w-10 items-center justify-center rounded-full border border-border bg-secondary font-serif text-sm font-semibold hover:border-primary/40 ${screen === 'profile' ? 'ring-2 ring-primary/30' : ''}`}>
+              {(vault.profile.displayName.trim()[0] || 'R').toUpperCase()}
+            </button>
+          </div>
         </header>
-
-        <section id="top" className="relative z-10 mx-auto grid max-w-7xl items-center gap-14 px-5 pb-20 pt-12 sm:px-8 sm:pt-20 lg:grid-cols-[1.02fr_.98fr] lg:gap-16 lg:px-12 lg:pb-28 lg:pt-24">
-          <div className="animate-rise-in">
-            <div className="mb-7 inline-flex items-center gap-2 rounded-full border border-primary/15 bg-primary/[0.055] px-3 py-1.5 text-[11px] font-semibold tracking-[0.02em] text-primary">
-              <Sparkles size={13} strokeWidth={2.2} />
-              A better place to begin
-            </div>
-            <h1 className="max-w-[650px] font-serif text-[clamp(3.35rem,7.5vw,6.5rem)] font-extrabold leading-[.94] tracking-[-0.075em] text-foreground">
-              A clean slate.<br />
-              <span className="relative inline-block">
-                Already wired.
-                <span className="absolute -bottom-1 left-1 right-2 -z-10 h-[17%] rotate-[-1.5deg] bg-accent/80" />
-              </span>
-            </h1>
-            <p className="mt-7 max-w-[470px] text-[16px] leading-7 text-muted-foreground sm:text-[17px]">
-              The useful parts are in place. React, Tailwind, routing, and a little room to make it yours.
-            </p>
-            <div className="mt-9 flex flex-wrap items-center gap-3">
-              <a href="#quickstart" className="group inline-flex items-center gap-2.5 rounded-full bg-primary px-5 py-3.5 text-[13px] font-semibold text-primary-foreground shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md" data-testid="link-start-building">
-                Start building <ArrowRight className="transition-transform group-hover:translate-x-1" size={16} />
-              </a>
-              <a href="#included" className="inline-flex items-center gap-2 rounded-full px-4 py-3.5 text-[13px] font-semibold text-foreground transition-colors hover:bg-secondary" data-testid="link-explore">
-                Take a look <ArrowDown size={15} />
-              </a>
-            </div>
-            <div className="mt-10 flex items-center gap-3 text-[11px] font-medium text-muted-foreground">
-              <span className="flex -space-x-1.5">
-                <span className="flex h-6 w-6 items-center justify-center rounded-full border-2 border-background bg-[#d9e4c9] text-primary"><Check size={12} /></span>
-                <span className="flex h-6 w-6 items-center justify-center rounded-full border-2 border-background bg-[#e8d8c4] text-foreground"><Code2 size={12} /></span>
-                <span className="flex h-6 w-6 items-center justify-center rounded-full border-2 border-background bg-[#d7e1e0] text-foreground"><Zap size={12} /></span>
-              </span>
-              Just the essentials. No ceremony.
+        {screen === 'now' && <section className="animate-appear">
+          <p className="text-[11px] font-semibold uppercase tracking-[.15em] text-primary">{dateLabel()}</p>
+          <div className="mt-1 flex items-end justify-between">
+            <div><h1 className="font-serif text-[38px] leading-tight tracking-[-.055em]">Right now</h1>
+              <p className="mt-1 text-sm text-muted-foreground">A little help for this moment.</p></div>
+            <button type="button" onClick={surpriseMe} className="mb-1 inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-2 text-[11px] font-semibold hover:border-primary/40" data-testid="button-surprise">
+              <Shuffle size={13} /> Surprise me
+            </button>
+          </div>
+          <div className="mt-6 flex gap-2 overflow-x-auto pb-2" role="tablist" aria-label="Choose a context moment">
+            {MOMENTS.map(entry => <button key={entry} type="button" role="tab" aria-selected={moment === entry} onClick={() => setMoment(entry)}
+              className={`shrink-0 rounded-full px-3.5 py-2 text-[11px] font-medium transition-colors ${moment === entry ? 'bg-foreground text-background' : 'border border-border bg-card text-muted-foreground hover:text-foreground'}`}
+              data-testid={`moment-${entry.toLowerCase().replaceAll(' ', '-')}`}>{momentLabel[entry]}</button>)}
+          </div>
+          <div className="mb-4 mt-5 flex items-center justify-between">
+            <p className="text-xs font-semibold text-muted-foreground">{nowItems.length} {nowItems.length === 1 ? 'memory' : 'memories'} for this moment</p>
+            <button type="button" onClick={() => { setScreen('saved'); setArchivedView(false); }} className="text-xs font-semibold text-primary hover:underline" data-testid="link-all-saved">Browse all</button>
+          </div>
+          {nowItems.length ? <div className="space-y-3">{nowItems.map(item => <MemoryCard key={item.id} item={item} tags={vault.tags}
+            onDone={() => archiveItem(item)} onEdit={() => setEditItem(item)} onPreview={setPreview} />)}</div> : <EmptyState icon={<Inbox size={21} />} title="Nothing asking for you here." text="Save a note, link, or photo. It will find its way back when the moment fits." action={() => setCaptureOpen(true)} />}
+        </section>}
+        {screen === 'saved' && <section className="animate-appear">
+          <p className="text-[11px] font-semibold uppercase tracking-[.15em] text-primary">Your personal vault</p>
+          <h1 className="mt-1 font-serif text-[38px] leading-tight tracking-[-.055em]">All saved</h1>
+          <div className="mt-5 grid grid-cols-2 rounded-full border border-border bg-secondary p-1">
+            {[false, true].map(archived => <button key={String(archived)} type="button" onClick={() => setArchivedView(archived)}
+              className={`rounded-full py-2 text-xs font-semibold transition-colors ${archivedView === archived ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground'}`}
+              data-testid={`tab-${archived ? 'archived' : 'active'}`}>{archived ? `Archived ${archivedItems.length || ''}` : `Active ${activeItems.length || ''}`}</button>)}
+          </div>
+          <label className="mt-4 flex h-11 items-center gap-2.5 rounded-xl border border-border bg-card px-3.5 text-muted-foreground">
+            <Search size={16} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search your memories" className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground" aria-label="Search saved memories" data-testid="input-search" />
+            {query && <button type="button" onClick={() => setQuery('')} aria-label="Clear search" data-testid="button-clear-search"><X size={15} /></button>}
+          </label>
+          <div className="mt-3 flex gap-2 overflow-x-auto pb-2">
+            <button type="button" onClick={() => setFilterTag('')} className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-medium ${!filterTag ? 'bg-foreground text-background' : 'border border-border bg-card text-muted-foreground'}`} data-testid="filter-tag-all"><Filter size={12} className="mr-1 inline" />All tags</button>
+            {vault.tags.map(tag => <button key={tag.id} type="button" onClick={() => setFilterTag(filterTag === tag.id ? '' : tag.id)}
+              className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-medium ${filterTag === tag.id ? 'ring-2 ring-primary/50' : ''}`} style={{ backgroundColor: tag.color, color: readableColor(tag.color) }} data-testid={`filter-tag-${tag.id}`}>{tag.name}</button>)}
+          </div>
+          <div className="mt-3">
+            {filteredItems.length ? <div className="space-y-3">{filteredItems.map(item => <MemoryCard key={item.id} item={item} tags={vault.tags} archived={archivedView}
+              onDone={() => archiveItem(item)} onEdit={() => setEditItem(item)} onPreview={setPreview} onRestore={() => restoreItem(item)} onDelete={() => setPendingDelete(item.id)} />)}</div>
+              : <EmptyState icon={archivedView ? <Archive size={21} /> : <BookOpen size={21} />} title={archivedView ? 'Your archive is quiet.' : query || filterTag ? 'No matches found.' : 'Your shelf is waiting.'}
+                text={archivedView ? 'Finished and expired memories rest here. Restore any you want back.' : 'Keep the useful things. Recall will bring them back at the right time.'} action={archivedView ? undefined : () => setCaptureOpen(true)} />}
+          </div>
+        </section>}
+        {screen === 'profile' && <section className="animate-appear">
+          <p className="text-[11px] font-semibold uppercase tracking-[.15em] text-primary">All yours, all local</p>
+          <h1 className="mt-1 font-serif text-[38px] leading-tight tracking-[-.055em]">Your profile</h1>
+          <div className="mt-5 rounded-2xl border border-border bg-card p-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-secondary font-serif text-lg font-semibold">{(vault.profile.displayName[0] || 'R').toUpperCase()}</div>
+              <label className="min-w-0 flex-1"><span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Display name</span>
+                <input value={vault.profile.displayName} maxLength={32} onChange={event => updateProfile({ displayName: event.target.value })} className="mt-0.5 block w-full border-b border-border bg-transparent py-1 text-sm font-semibold outline-none focus:border-primary" data-testid="input-display-name" /></label>
             </div>
           </div>
-
-          <div className="animate-rise-in delay-2 relative mx-auto w-full max-w-[590px] lg:ml-auto lg:mr-0">
-            <div className="absolute -right-4 -top-5 z-20 hidden -rotate-3 items-center gap-2 rounded-lg border border-border/80 bg-card px-3 py-2 text-[10px] font-medium text-muted-foreground shadow-sm sm:flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#70a47a]" />
-              Ready when you are
+          <div className="mt-4 grid grid-cols-2 gap-3">
+            <StatCard label="Total saved" value={vault.items.length} icon={<BookOpen size={16} />} />
+            <StatCard label="Cleared this week" value={vault.items.filter(item => item.archivedAt && Date.now() - new Date(item.archivedAt).getTime() < 7 * 86400000).length} icon={<Check size={16} />} />
+          </div>
+          <div className="mt-5 space-y-3">
+            <div className="rounded-2xl border border-border bg-card p-4">
+              <div className="flex items-center gap-2"><Clock3 size={16} className="text-primary" /><h2 className="text-sm font-semibold">Default shelf life</h2></div>
+              <p className="mt-1 text-xs text-muted-foreground">New memories stay active for…</p>
+              <KeepSelector value={vault.profile.defaultKeepFor} onChange={value => updateProfile({ defaultKeepFor: value })} testPrefix="profile-keep" />
             </div>
-            <div className="overflow-hidden rounded-[18px] border border-[#333a39] bg-[#202725] shadow-[0_28px_80px_rgba(31,39,36,.23)]">
-              <div className="flex items-center justify-between border-b border-white/[0.09] px-5 py-4">
-                <div className="flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#d57e68]" />
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#d4b66d]" />
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#7ca67e]" />
+            <div className="rounded-2xl border border-border bg-card p-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">{vault.profile.theme === 'dark' ? <Moon size={16} className="text-primary" /> : <Sun size={16} className="text-primary" />}<div><h2 className="text-sm font-semibold">Appearance</h2><p className="text-xs text-muted-foreground">Choose the light that feels right.</p></div></div>
+                <div className="flex rounded-full border border-border bg-secondary p-1">
+                  {(['light', 'dark'] as Theme[]).map(theme => <button key={theme} type="button" onClick={() => updateProfile({ theme })} aria-pressed={vault.profile.theme === theme} className={`rounded-full px-3 py-1.5 text-[11px] font-semibold capitalize ${vault.profile.theme === theme ? 'bg-card shadow-sm' : 'text-muted-foreground'}`} data-testid={`button-theme-${theme}`}>{theme}</button>)}
                 </div>
-                <div className="flex items-center gap-2 text-[10px] text-[#aab4ad]">
-                  <Terminal size={13} />
-                  project / src / App.tsx
-                </div>
-                <span className="font-mono text-[10px] text-[#839089]">TSX</span>
-              </div>
-              <div className="grid grid-cols-[40px_1fr] px-4 py-5 font-mono text-[11px] leading-[2.05] sm:px-6 sm:py-7 sm:text-[12px]">
-                <div className="select-none pr-4 text-right text-[#64716b]">1<br />2<br />3<br />4<br />5<br />6<br />7</div>
-                <div className="overflow-hidden whitespace-nowrap text-[#d8e0d8]">
-                  <div><span className="text-[#c5a7d7]">import</span> {'{'} <span className="text-[#b7cf91]">useState</span> {'}'} <span className="text-[#c5a7d7]">from</span> <span className="text-[#d9b17b]">'react'</span>;</div>
-                  <div><span className="text-[#c5a7d7]">import</span> {'{'} <span className="text-[#b7cf91]">ArrowRight</span> {'}'} <span className="text-[#c5a7d7]">from</span> <span className="text-[#d9b17b]">'lucide-react'</span>;</div>
-                  <div>&nbsp;</div>
-                  <div><span className="text-[#c5a7d7]">export default function</span> <span className="text-[#8fb9c0]">App</span>() {'{'}</div>
-                  <div>&nbsp;&nbsp;<span className="text-[#c5a7d7]">return</span> (</div>
-                  <div>&nbsp;&nbsp;&nbsp;&nbsp;&lt;<span className="text-[#c8a2ca]">main</span> <span className="text-[#b7cf91]">className</span>=<span className="text-[#d9b17b]">"your-next-idea"</span>&gt;</div>
-                  <div>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Let’s make something useful.</div>
-                </div>
-              </div>
-              <div className="flex items-center justify-between border-t border-white/[0.08] bg-black/10 px-5 py-3.5">
-                <span className="flex items-center gap-2 text-[10px] text-[#aab4ad]"><span className="h-1.5 w-1.5 rounded-full bg-[#8ab48c]" /> all systems ready</span>
-                <span className="font-mono text-[10px] text-[#84918a]">Ln 7, Col 31</span>
               </div>
             </div>
-            <div className="absolute -bottom-5 -left-5 -z-10 h-32 w-32 rounded-full bg-accent/60 blur-2xl" />
-            <div className="absolute -right-8 bottom-12 -z-10 h-40 w-40 rounded-full bg-primary/10 blur-3xl" />
+            <button type="button" onClick={() => setScreen('tags')} className="flex w-full items-center justify-between rounded-2xl border border-border bg-card p-4 text-left hover:border-primary/40" data-testid="button-manage-tags">
+              <span className="flex items-center gap-3"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-secondary"><TagIcon size={17} /></span><span><strong className="block text-sm">Manage tags</strong><small className="text-xs text-muted-foreground">{vault.tags.length} tags · moments and trigger words</small></span></span><ChevronDown className="-rotate-90 text-muted-foreground" size={17} />
+            </button>
+            <div className="rounded-2xl border border-border bg-card p-4">
+              <div className="flex items-center gap-2"><FileDown size={16} className="text-primary" /><h2 className="text-sm font-semibold">Your backup</h2></div>
+              <p className="mt-1 text-xs leading-5 text-muted-foreground">Everything stays on this device. Keep a copy somewhere safe.</p>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <button type="button" onClick={exportBackup} className="flex items-center justify-center gap-2 rounded-xl bg-foreground px-3 py-2.5 text-xs font-semibold text-background hover:opacity-90" data-testid="button-export"><FileDown size={14} />Export JSON</button>
+                <button type="button" onClick={() => importRef.current?.click()} className="flex items-center justify-center gap-2 rounded-xl border border-border bg-secondary px-3 py-2.5 text-xs font-semibold hover:border-primary/40" data-testid="button-import"><FileUp size={14} />Import backup</button>
+              </div>
+              <input ref={importRef} type="file" accept="application/json,.json" className="hidden" onChange={event => importBackup(event.target.files?.[0])} data-testid="input-import" />
+              {importMessage && <p role="status" className="mt-2 text-xs text-primary" data-testid="status-import">{importMessage}</p>}
+            </div>
+            <button type="button" onClick={clearArchived} className="flex w-full items-center gap-3 rounded-2xl border border-border bg-card p-4 text-left hover:border-destructive/40" data-testid="button-clear-archived">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-secondary text-destructive"><Trash2 size={16} /></span><span><strong className="block text-sm">Clear all archived</strong><small className="text-xs text-muted-foreground">Permanently remove {archivedItems.length} memories</small></span>
+            </button>
+            <p className="px-2 text-center text-[11px] leading-5 text-muted-foreground">Recall is a private little corner. No account, no sync, no one else in here.</p>
           </div>
-        </section>
-
-        <div className="border-y border-border/80 bg-card/50">
-          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-x-8 gap-y-3 px-5 py-5 text-[11px] font-medium text-muted-foreground sm:gap-x-12 sm:px-8 lg:px-12">
-            <span className="uppercase tracking-[.15em] text-[9px] text-muted-foreground/75">The foundation</span>
-            <span className="flex items-center gap-2"><Braces size={14} className="text-primary" /> React</span>
-            <span className="flex items-center gap-2"><Layers3 size={14} className="text-primary" /> Tailwind CSS</span>
-            <span className="flex items-center gap-2"><ArrowRight size={14} className="text-primary" /> Wouter routing</span>
-            <span className="flex items-center gap-2"><PackageCheck size={14} className="text-primary" /> TypeScript</span>
+        </section>}
+        {screen === 'tags' && <section className="animate-appear">
+          <button type="button" onClick={() => setScreen('profile')} className="mb-4 inline-flex items-center gap-2 text-xs font-semibold text-muted-foreground hover:text-foreground" data-testid="button-back-profile"><ArrowLeft size={15} /> Profile</button>
+          <p className="text-[11px] font-semibold uppercase tracking-[.15em] text-primary">Sort the sparks</p>
+          <div className="mt-1 flex items-end justify-between"><div><h1 className="font-serif text-[38px] leading-tight tracking-[-.055em]">Your tags</h1><p className="mt-1 text-sm text-muted-foreground">Tags guide memories back to you.</p></div>
+            <button type="button" onClick={() => setTagDraft({ id: id(), name: '', color: COLORS[0], triggerKeywords: [], contextMoments: [] })} className="flex h-10 items-center gap-1.5 rounded-full bg-foreground px-4 text-xs font-semibold text-background hover:opacity-90" data-testid="button-add-tag"><Plus size={15} /> New tag</button>
           </div>
-        </div>
+          <div className="mt-5 space-y-2.5">
+            {vault.tags.map(tag => <article key={tag.id} className="flex items-center justify-between rounded-2xl border border-border bg-card p-3.5" data-testid={`tag-card-${tag.id}`}>
+              <div className="flex min-w-0 items-center gap-3"><span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: tag.color }} />
+                <span className="min-w-0"><strong className="block truncate text-sm">{tag.name}</strong><small className="block truncate text-[11px] text-muted-foreground">{tag.triggerKeywords.length ? tag.triggerKeywords.join(', ') : 'No trigger words'}</small></span></div>
+              <div className="ml-2 flex shrink-0 items-center gap-1"><button type="button" onClick={() => setTagDraft({ ...tag })} aria-label={`Edit ${tag.name}`} className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-secondary" data-testid={`button-edit-tag-${tag.id}`}><Pencil size={15} /></button>
+                <button type="button" onClick={() => removeTag(tag.id)} aria-label={`Delete ${tag.name}`} className="flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-destructive" data-testid={`button-delete-tag-${tag.id}`}><Trash2 size={15} /></button></div>
+            </article>)}
+          </div>
+        </section>}
+        <nav aria-label="Main navigation" className="safe-bottom fixed inset-x-0 bottom-0 z-30 mx-auto flex max-w-md items-center justify-around border-t border-border/80 bg-background/95 px-5 pt-2.5 backdrop-blur-md">
+          <button type="button" onClick={() => setScreen('now')} aria-current={screen === 'now' ? 'page' : undefined} className={`flex min-w-[76px] flex-col items-center gap-1 py-1 text-[10px] font-semibold ${screen === 'now' ? 'text-primary' : 'text-muted-foreground'}`} data-testid="nav-right-now"><Sparkles size={18} strokeWidth={1.8} /><span>Right now</span></button>
+          <button type="button" onClick={() => setCaptureOpen(true)} aria-label="Capture a memory" className="-mt-7 flex h-[58px] w-[58px] items-center justify-center rounded-full border-[5px] border-background bg-primary text-primary-foreground shadow-md transition-transform hover:-translate-y-1 active:scale-95" data-testid="button-capture"><Plus size={23} strokeWidth={2.2} /></button>
+          <button type="button" onClick={() => setScreen('saved')} aria-current={screen === 'saved' ? 'page' : undefined} className={`flex min-w-[76px] flex-col items-center gap-1 py-1 text-[10px] font-semibold ${screen === 'saved' ? 'text-primary' : 'text-muted-foreground'}`} data-testid="nav-all-saved"><Archive size={18} strokeWidth={1.8} /><span>All saved</span></button>
+        </nav>
       </div>
-
-      <section id="included" className="mx-auto max-w-7xl px-5 py-20 sm:px-8 sm:py-28 lg:px-12">
-        <div className="grid gap-10 lg:grid-cols-[.8fr_1.2fr] lg:gap-20">
-          <div className="animate-rise-in">
-            <p className="mb-4 text-[10px] font-bold uppercase tracking-[.19em] text-primary">Less setup, more making</p>
-            <h2 className="max-w-[400px] font-serif text-4xl font-bold leading-[1.04] tracking-[-.06em] sm:text-[52px]">The boring bits,<br />already handled.</h2>
-            <p className="mt-5 max-w-[360px] text-sm leading-6 text-muted-foreground">A small, readable foundation that stays out of your way and makes the next step obvious.</p>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <article className="group rounded-2xl border border-border/80 bg-card p-6 transition-all hover:-translate-y-1 hover:border-primary/30 hover:shadow-sm" data-testid="feature-card-react">
-              <div className="mb-8 flex h-10 w-10 items-center justify-center rounded-xl bg-[#e6edda] text-primary"><Code2 size={19} /></div>
-              <h3 className="font-serif text-[17px] font-bold tracking-[-.03em]">A real React app</h3>
-              <p className="mt-2 text-[13px] leading-5 text-muted-foreground">Components, TypeScript, and a clear entry point. Start changing things right away.</p>
-              <div className="mt-5 font-mono text-[10px] text-muted-foreground">src/App.tsx</div>
-            </article>
-            <article className="group rounded-2xl border border-border/80 bg-card p-6 transition-all hover:-translate-y-1 hover:border-primary/30 hover:shadow-sm sm:translate-y-7" data-testid="feature-card-styles">
-              <div className="mb-8 flex h-10 w-10 items-center justify-center rounded-xl bg-[#f0e7d8] text-[#9c7542]"><Layers3 size={19} /></div>
-              <h3 className="font-serif text-[17px] font-bold tracking-[-.03em]">Styles with a system</h3>
-              <p className="mt-2 text-[13px] leading-5 text-muted-foreground">Tailwind is ready, with theme tokens you can tune to your own taste.</p>
-              <div className="mt-5 font-mono text-[10px] text-muted-foreground">src/index.css</div>
-            </article>
-            <article className="group rounded-2xl border border-border/80 bg-card p-6 transition-all hover:-translate-y-1 hover:border-primary/30 hover:shadow-sm" data-testid="feature-card-routing">
-              <div className="mb-8 flex h-10 w-10 items-center justify-center rounded-xl bg-[#e0e9e7] text-[#47716b]"><ArrowRight size={19} /></div>
-              <h3 className="font-serif text-[17px] font-bold tracking-[-.03em]">Routes, without fuss</h3>
-              <p className="mt-2 text-[13px] leading-5 text-muted-foreground">Wouter gives you a tiny router with a sensible home route and a 404 fallback.</p>
-              <div className="mt-5 font-mono text-[10px] text-muted-foreground">src/App.tsx</div>
-            </article>
-            <article className="group rounded-2xl border border-border/80 bg-card p-6 transition-all hover:-translate-y-1 hover:border-primary/30 hover:shadow-sm sm:translate-y-7" data-testid="feature-card-icons">
-              <div className="mb-8 flex h-10 w-10 items-center justify-center rounded-xl bg-[#eee2ea] text-[#8b5e7c]"><Sparkles size={19} /></div>
-              <h3 className="font-serif text-[17px] font-bold tracking-[-.03em]">Small details, included</h3>
-              <p className="mt-2 text-[13px] leading-5 text-muted-foreground">Lucide icons, query tooling, and useful UI primitives are already on hand.</p>
-              <div className="mt-5 font-mono text-[10px] text-muted-foreground">lucide-react · tanstack</div>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <section id="quickstart" className="relative mx-4 mb-6 overflow-hidden rounded-[26px] bg-[#202725] text-[#edf0e8] sm:mx-8 lg:mx-12">
-        <div aria-hidden="true" className="absolute -right-20 -top-32 h-[420px] w-[420px] rounded-full border border-white/[0.08]" />
-        <div aria-hidden="true" className="absolute -right-5 -top-16 h-[290px] w-[290px] rounded-full border border-white/[0.08]" />
-        <div className="relative mx-auto grid max-w-7xl gap-12 px-6 py-14 sm:px-10 sm:py-16 lg:grid-cols-[1fr_.8fr] lg:items-center lg:px-16 lg:py-20">
-          <div>
-            <p className="mb-4 flex items-center gap-2 text-[10px] font-bold uppercase tracking-[.19em] text-[#a9c38c]"><Terminal size={14} /> Quick start</p>
-            <h2 className="max-w-[480px] font-serif text-4xl font-bold leading-[1.04] tracking-[-.06em] sm:text-[54px]">One install<br />between you and it.</h2>
-            <p className="mt-5 max-w-[390px] text-[13px] leading-6 text-[#b1bbb4]">Choose your package manager, install the dependencies, then spin up the dev server.</p>
-            <a href="#top" className="mt-7 inline-flex items-center gap-2 text-[12px] font-semibold text-[#d8e5c9] transition-colors hover:text-white" data-testid="link-back-to-top">Back to the top <ChevronRight size={14} /></a>
-          </div>
-          <div className="rounded-2xl border border-white/[0.1] bg-[#29312e] p-4 shadow-[0_20px_50px_rgba(0,0,0,.15)] sm:p-5">
-            <div className="flex items-center justify-between border-b border-white/[0.08] pb-4">
-              <span className="text-[11px] font-medium text-[#bdc7bf]">Pick your package manager</span>
-              <span className="font-mono text-[9px] text-[#839089]">01 / 02</span>
-            </div>
-            <div className="mt-4 flex gap-1 rounded-lg bg-[#202725] p-1" role="tablist" aria-label="Package manager">
-              {(['npm', 'pnpm', 'yarn'] as const).map((item) => (
-                <button
-                  key={item}
-                  type="button"
-                  role="tab"
-                  aria-selected={manager === item}
-                  onClick={() => { setManager(item); setCopied(false); }}
-                  className={`flex-1 rounded-md px-3 py-2 text-[11px] font-medium transition-colors ${manager === item ? 'bg-[#414b45] text-[#f2f2e9]' : 'text-[#8f9b93] hover:text-[#dce2d9]'}`}
-                  data-testid={`button-manager-${item}`}
-                >
-                  {item}
-                </button>
-              ))}
-            </div>
-            <div className="mt-3 flex items-center justify-between rounded-lg border border-white/[0.09] bg-[#1d2421] px-3.5 py-3">
-              <div className="flex items-center gap-3 font-mono text-[11px] sm:text-[12px]">
-                <span className="text-[#92b87c]">$</span>
-                <span data-testid="text-install-command">{installCommand}</span>
-              </div>
-              <button type="button" onClick={copyCommand} aria-label={copied ? 'Command copied' : 'Copy install command'} className="flex h-8 w-8 items-center justify-center rounded-md text-[#aeb9b0] transition-colors hover:bg-white/10 hover:text-white" data-testid="button-copy-command">
-                {copied ? <Check size={14} className="text-[#a9c38c]" /> : <Copy size={14} />}
-              </button>
-            </div>
-            <div className="mt-3 rounded-lg bg-[#1d2421] px-3.5 py-3 font-mono text-[11px] sm:text-[12px]">
-              <span className="mr-3 text-[#92b87c]">$</span><span className="text-[#dce2d9]">{manager === 'npm' ? 'npm run dev' : manager === 'pnpm' ? 'pnpm dev' : 'yarn dev'}</span>
-            </div>
-            <p className="mt-4 flex items-center gap-2 text-[10px] text-[#84918a]"><Check size={12} className="text-[#9fbd88]" /> Then open the local URL Vite prints in your terminal.</p>
-          </div>
-        </div>
-      </section>
-
-      <footer className="mx-auto flex max-w-7xl flex-col gap-3 px-5 py-8 text-[11px] text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-8 lg:px-12">
-        <div className="flex items-center gap-2 font-medium text-foreground"><span className="flex h-6 w-6 items-center justify-center rounded-md bg-foreground text-background"><Braces size={13} /></span> starter<span className="-ml-2 text-primary">/</span></div>
-        <p>A starting point, not a finished opinion. Make it yours.</p>
-        <a href="#top" className="inline-flex items-center gap-1 font-medium transition-colors hover:text-foreground" data-testid="link-footer-top">Back up <ArrowDown size={12} className="rotate-180" /></a>
-      </footer>
+      {captureOpen && <CaptureModal tags={vault.tags} defaultKeepFor={vault.profile.defaultKeepFor} onClose={() => setCaptureOpen(false)} onSave={addItem} notify={notify} />}
+      {editItem && <EditModal item={editItem} tags={vault.tags} onClose={() => setEditItem(null)} onSave={saveEdit} />}
+      {tagDraft && <TagEditor tag={tagDraft} onClose={() => setTagDraft(null)} onSave={saveTag} />}
+      {surprise && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-5" role="dialog" aria-modal="true" aria-label="Surprise memory">
+        <div className="w-full max-w-sm rounded-[26px] border border-border bg-card p-5 shadow-xl animate-appear"><div className="mb-4 flex items-center justify-between"><span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-primary"><Shuffle size={14} /> A little nudge</span><CloseButton onClick={() => setSurprise(null)} /></div>
+          <MemoryCard item={surprise} tags={vault.tags} onDone={() => { archiveItem(surprise); setSurprise(null); }} onEdit={() => { setEditItem(surprise); setSurprise(null); }} onPreview={setPreview} />
+          <button type="button" onClick={surpriseMe} className="mt-3 w-full rounded-full border border-border py-2.5 text-xs font-semibold hover:bg-secondary" data-testid="button-surprise-again">Another nudge</button>
+        </div></div>}
+      {preview && <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 p-3" role="dialog" aria-modal="true" aria-label="Photo preview" onClick={() => setPreview(null)}>
+        <button type="button" onClick={() => setPreview(null)} aria-label="Close photo preview" className="absolute right-5 top-5 rounded-full bg-white/15 p-2 text-white" data-testid="button-close-preview"><X size={20} /></button><img src={preview} alt="Saved photo expanded" className="max-h-[90vh] max-w-full rounded-xl object-contain" onClick={event => event.stopPropagation()} data-testid="img-photo-fullscreen" /></div>}
+      {pendingDelete && <ConfirmDialog title="Delete this memory?" text="It will be removed from this device for good." onCancel={() => setPendingDelete(null)} onConfirm={() => deleteItem(pendingDelete)} />}
+      {toast && <div role="status" className="fixed bottom-24 left-1/2 z-[80] -translate-x-1/2 rounded-full bg-foreground px-4 py-2.5 text-xs font-medium text-background shadow-lg" data-testid="status-toast">{toast}</div>}
     </main>
   );
 }
 
-function Router() {
-  return (
-    // Keep a shared shell (sidebar, navbar) outside the boundary so it
-    // survives a page crash.
-    <RoutedErrorBoundary>
-      <Switch>
-        <Route path="/" component={Home} />
-        <Route component={NotFound} />
-      </Switch>
-    </RoutedErrorBoundary>
-  );
+function StatCard({ label, value, icon }: { label: string; value: number; icon: React.ReactNode }) {
+  return <div className="rounded-2xl border border-border bg-card p-4"><div className="flex items-center justify-between text-muted-foreground"><span className="text-[11px] font-medium">{label}</span>{icon}</div><strong className="mt-2 block font-serif text-[29px] leading-none">{value}</strong></div>;
+}
+function EmptyState({ icon, title, text, action }: { icon: React.ReactNode; title: string; text: string; action?: () => void }) {
+  return <div className="mt-6 rounded-[24px] border border-dashed border-border bg-card/70 px-6 py-9 text-center" data-testid="empty-state">
+    <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-secondary text-primary">{icon}</span>
+    <h2 className="mt-4 font-serif text-xl font-semibold">{title}</h2><p className="mx-auto mt-2 max-w-[250px] text-xs leading-5 text-muted-foreground">{text}</p>
+    {action && <button type="button" onClick={action} className="mt-4 rounded-full bg-foreground px-4 py-2.5 text-xs font-semibold text-background" data-testid="button-empty-capture">Save something</button>}
+  </div>;
+}
+function KeepSelector({ value, onChange, testPrefix }: { value: KeepFor; onChange: (value: KeepFor) => void; testPrefix: string }) {
+  return <div className="mt-3 grid grid-cols-3 gap-1.5">
+    {keepOptions.map(option => <button key={option.value} type="button" aria-pressed={value === option.value} onClick={() => onChange(option.value)}
+      className={`rounded-full border px-2 py-2 text-[11px] font-semibold transition-colors ${value === option.value ? 'border-foreground bg-foreground text-background' : 'border-border bg-secondary text-muted-foreground hover:text-foreground'}`}
+      data-testid={`${testPrefix}-${option.value}`}>{option.label}</button>)}
+  </div>;
+}
+function TagPill({ tag }: { tag?: Tag }) {
+  if (!tag) return <span className="inline-flex items-center rounded-full bg-secondary px-2.5 py-1 text-[10px] font-semibold text-muted-foreground">Untagged</span>;
+  return <span className="inline-flex items-center rounded-full px-2.5 py-1 text-[10px] font-semibold" style={{ backgroundColor: tag.color, color: readableColor(tag.color) }} data-testid={`tag-pill-${tag.id}`}>{tag.name}</span>;
+}
+function MemoryCard({ item, tags, archived = false, onDone, onEdit, onPreview, onRestore, onDelete }: {
+  item: SavedItem; tags: Tag[]; archived?: boolean; onDone: () => void; onEdit: () => void;
+  onPreview: (url: string) => void; onRestore?: () => void; onDelete?: () => void;
+}) {
+  const tag = tags.find(entry => entry.id === item.tagId);
+  const domain = item.url ? (() => { try { return new URL(item.url).hostname.replace(/^www\./, ''); } catch { return item.url; } })() : '';
+  return <article className="card-lift overflow-hidden rounded-[20px] border border-border bg-card" data-testid={`card-memory-${item.id}`}>
+    {item.kind === 'photo' && item.photoDataUrl && <button type="button" onClick={() => onPreview(item.photoDataUrl!)} className="block w-full" aria-label="Expand saved photo" data-testid={`button-preview-${item.id}`}><img src={item.photoDataUrl} alt={item.title || 'Saved photo'} className="h-48 w-full object-cover" data-testid={`img-photo-${item.id}`} /></button>}
+    {item.kind === 'link' && item.thumbnailUrl && <a href={item.url} target="_blank" rel="noreferrer" className="block" aria-label={`Open ${item.title}`} data-testid={`link-thumbnail-${item.id}`}><img src={item.thumbnailUrl} alt="" className="h-40 w-full object-cover" /></a>}
+    <div className="p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="mb-2 flex items-center gap-2"><span className="text-muted-foreground">{item.kind === 'link' ? <Link2 size={13} /> : item.kind === 'photo' ? <ImagePlus size={13} /> : <BookOpen size={13} />}</span>
+            <span className="text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground">{item.kind}</span>
+            {archived && <span className="rounded-full bg-secondary px-2 py-0.5 text-[9px] font-semibold text-muted-foreground">{item.archivedReason === 'expired' ? 'Expired' : 'Done'}</span>}
+          </div>
+          <h3 className="break-words text-[15px] font-semibold leading-5" data-testid={`text-title-${item.id}`}>{item.title || 'Untitled memory'}</h3>
+          {item.kind === 'link' && domain && <p className="mt-1 truncate text-[11px] text-muted-foreground">{domain}</p>}
+          {item.text && <p className="mt-2 whitespace-pre-wrap break-words text-[13px] leading-5 text-muted-foreground">{item.text}</p>}
+        </div>
+        <button type="button" onClick={onEdit} aria-label={`Edit ${item.title}`} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground" data-testid={`button-edit-${item.id}`}><Pencil size={15} /></button>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2"><TagPill tag={tag} />{!archived && item.keepFor !== 'forever' && <span className="flex items-center gap-1 text-[10px] text-muted-foreground"><Clock3 size={11} />{item.keepFor === '24h' ? '24 hours' : '7 days'}</span>}</div>
+        <div className="flex items-center gap-1">
+          {archived ? <>
+            <button type="button" onClick={onRestore} className="flex h-8 items-center gap-1 rounded-full px-2.5 text-[10px] font-semibold text-primary hover:bg-secondary" data-testid={`button-restore-${item.id}`}><RotateCcw size={12} />Restore</button>
+            <button type="button" onClick={onDelete} aria-label={`Delete ${item.title}`} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-destructive" data-testid={`button-delete-${item.id}`}><Trash2 size={14} /></button>
+          </> : <>
+            {item.url && <a href={item.url} target="_blank" rel="noreferrer" className="flex h-8 items-center gap-1 rounded-full border border-border px-2.5 text-[10px] font-semibold hover:border-primary/40" data-testid={`button-open-link-${item.id}`}>Open link <ArrowUpRight size={12} /></a>}
+            <button type="button" onClick={() => createCalendarEvent(item)} aria-label="Add to calendar" className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground" data-testid={`button-calendar-${item.id}`}><CalendarDays size={14} /></button>
+            <button type="button" onClick={onDone} aria-label="Mark done" className="flex h-8 w-8 items-center justify-center rounded-full bg-secondary text-foreground hover:bg-primary hover:text-primary-foreground" data-testid={`button-done-${item.id}`}><Check size={15} /></button>
+          </>}
+        </div>
+      </div>
+    </div>
+  </article>;
+}
+function createCalendarEvent(item: SavedItem) {
+  const start = new Date(); const end = new Date(start.getTime() + 30 * 60_000);
+  const stamp = (date: Date) => date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const details = [item.text, item.url].filter(Boolean).join('\n');
+  const params = new URLSearchParams({ action: 'TEMPLATE', text: item.title, details, dates: `${stamp(start)}/${stamp(end)}` });
+  window.open(`https://calendar.google.com/calendar/render?${params.toString()}`, '_blank', 'noopener,noreferrer');
+}
+function CloseButton({ onClick }: { onClick: () => void }) {
+  return <button type="button" onClick={onClick} aria-label="Close dialog" className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-secondary" data-testid="button-close-dialog"><X size={17} /></button>;
+}
+function ModalFrame({ title, eyebrow, onClose, children }: { title: string; eyebrow?: string; onClose: () => void; children: React.ReactNode }) {
+  return <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-5" role="dialog" aria-modal="true" aria-label={title} onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+    <div className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-[26px] border border-border bg-background p-5 shadow-2xl animate-appear sm:rounded-[26px]">
+      <div className="mb-4 flex items-start justify-between"><div>{eyebrow && <p className="text-[10px] font-bold uppercase tracking-[.16em] text-primary">{eyebrow}</p>}<h2 className="mt-0.5 font-serif text-[25px] font-semibold tracking-tight">{title}</h2></div><CloseButton onClick={onClose} /></div>
+      {children}
+    </div>
+  </div>;
+}
+type LinkPreview = { title: string; thumbnailUrl?: string; warning?: string };
+async function fetchLinkPreview(url: string): Promise<LinkPreview> {
+  const parsed = new URL(url);
+  const host = parsed.hostname.toLowerCase();
+  const isYoutube = host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com');
+  let title = '';
+  let thumbnailUrl = '';
+  let noembedSucceeded = false;
+  const requestJson = async (endpoint: string) => {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch(endpoint, { signal: controller.signal });
+      if (!response.ok) throw new Error('Preview request failed.');
+      return await response.json() as { title?: string; thumbnail_url?: string; error?: string };
+    } finally {
+      window.clearTimeout(timeout);
+    }
+  };
+  try {
+    const data = await requestJson(`https://noembed.com/embed?url=${encodeURIComponent(url)}`);
+    if (data.error || !data.title?.trim()) throw new Error('No page title returned.');
+    title = data.title.trim();
+    thumbnailUrl = data.thumbnail_url ? safeUrl(data.thumbnail_url) || '' : '';
+    noembedSucceeded = true;
+  } catch {
+    // Continue with the provider fallback below, or use the domain for other links.
+  }
+  if (isYoutube && (!title || !thumbnailUrl)) {
+    try {
+      const data = await requestJson(`https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`);
+      title ||= data.title?.trim() || '';
+      thumbnailUrl ||= data.thumbnail_url ? safeUrl(data.thumbnail_url) || '' : '';
+    } catch {
+      // A YouTube thumbnail can still be constructed from its public video ID.
+    }
+    if (!thumbnailUrl) {
+      const videoId = host === 'youtu.be'
+        ? parsed.pathname.split('/').filter(Boolean)[0]
+        : parsed.searchParams.get('v');
+      if (videoId && /^[\w-]{6,20}$/.test(videoId)) {
+        thumbnailUrl = `https://img.youtube.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg`;
+      }
+    }
+  }
+  if (!title) title = isYoutube ? 'YouTube video' : host.replace(/^www\./, '');
+  return {
+    title,
+    thumbnailUrl: thumbnailUrl || undefined,
+    warning: noembedSucceeded || isYoutube ? undefined : 'Could not fetch a page preview. You can still save this link.',
+  };
+}
+function CaptureModal({ tags, defaultKeepFor, onClose, onSave, notify }: { tags: Tag[]; defaultKeepFor: KeepFor; onClose: () => void; onSave: (item: Omit<SavedItem, 'id' | 'createdAt'>) => void; notify: (message: string) => void }) {
+  const [mode, setMode] = useState<Mode>('note');
+  const [text, setText] = useState('');
+  const [url, setUrl] = useState('');
+  const [title, setTitle] = useState('');
+  const [photo, setPhoto] = useState('');
+  const [keepFor, setKeepFor] = useState<KeepFor>(defaultKeepFor);
+  const [tagId, setTagId] = useState<string | undefined>();
+  const [manualTag, setManualTag] = useState(false);
+  const [loadingLink, setLoadingLink] = useState(false);
+  const [linkError, setLinkError] = useState('');
+  const [linkThumbnail, setLinkThumbnail] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null);
+  const linkLookup = useRef<{ url: string; promise: Promise<LinkPreview> } | null>(null);
+  const autoInput = mode === 'note' ? `${title} ${text}` : `${url} ${title}`;
+  const matchedTag = useMemo(() => autoTag(autoInput, tags), [autoInput, tags]);
+  const selectedTag = manualTag ? tagId : matchedTag || tagId;
+  useEffect(() => { if (!manualTag && matchedTag) setTagId(matchedTag); }, [manualTag, matchedTag]);
+  function lookupLink(raw: string): Promise<LinkPreview> {
+    const valid = safeUrl(raw);
+    if (!valid) return Promise.resolve({ title: '' });
+    if (linkLookup.current?.url === valid) return linkLookup.current.promise;
+    setLoadingLink(true);
+    setLinkError('');
+    const entry = { url: valid, promise: fetchLinkPreview(valid) };
+    linkLookup.current = entry;
+    void entry.promise.then(result => {
+      if (linkLookup.current !== entry) return;
+      setTitle(current => current.trim() ? current : result.title);
+      setLinkThumbnail(result.thumbnailUrl || '');
+      setLinkError(result.warning || '');
+      setLoadingLink(false);
+    });
+    return entry.promise;
+  }
+  async function handlePhoto(file?: File) {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) { notify('Choose an image file to save a photo.'); return; }
+    try { setPhoto(await compressImage(file)); }
+    catch (error) { notify(error instanceof Error ? error.message : 'Could not process that photo.'); }
+  }
+  async function submit() {
+    const expiresAt = expiryFor(keepFor);
+    if (mode === 'note') {
+      const body = text.trim(); if (!body) { notify('Write a little something first.'); return; }
+      onSave({ kind: 'note', title: title.trim() || body.split('\n')[0].slice(0, 70), text: body, tagId: selectedTag, keepFor, expiresAt });
+    } else if (mode === 'link') {
+      const valid = safeUrl(url); if (!valid) { setLinkError('Add a valid http or https link.'); return; }
+      setLoadingLink(true);
+      const metadata = await lookupLink(valid);
+      const hostname = new URL(valid).hostname.replace(/^www\./, '');
+      onSave({ kind: 'link', title: title.trim() || metadata.title || hostname, url: valid, thumbnailUrl: metadata.thumbnailUrl || linkThumbnail || undefined, text: text.trim() || undefined, tagId: selectedTag, keepFor, expiresAt });
+    } else {
+      if (!photo) { notify('Choose a photo to save.'); return; }
+      onSave({ kind: 'photo', title: title.trim() || text.trim() || 'A photo to remember', text: text.trim() || undefined, photoDataUrl: photo, tagId: selectedTag, keepFor, expiresAt });
+    }
+  }
+  return <ModalFrame title="Save a memory" eyebrow="Capture in a moment" onClose={onClose}>
+    <div className="mb-4 grid grid-cols-3 rounded-full border border-border bg-secondary p-1" role="tablist" aria-label="Capture type">
+      {(['note', 'link', 'photo'] as Mode[]).map(option => <button key={option} type="button" role="tab" aria-selected={mode === option} onClick={() => setMode(option)}
+        className={`flex items-center justify-center gap-1.5 rounded-full py-2 text-xs font-semibold capitalize ${mode === option ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground'}`} data-testid={`tab-capture-${option}`}>{option === 'note' ? <BookOpen size={13} /> : option === 'link' ? <Link2 size={13} /> : <ImagePlus size={13} />}{option}</button>)}
+    </div>
+    {mode === 'link' && <label className="mb-3 block"><span className="mb-1.5 block text-xs font-semibold">Link</span><input type="url" value={url} onChange={event => { setUrl(event.target.value); setTitle(''); setLinkThumbnail(''); setLinkError(''); setLoadingLink(false); linkLookup.current = null; }} onBlur={() => { if (safeUrl(url)) void lookupLink(url); }} onPaste={event => window.setTimeout(() => { const value = (event.target as HTMLInputElement).value; if (safeUrl(value)) void lookupLink(value); }, 0)} placeholder="https://…" className="w-full rounded-xl border border-border bg-card px-3.5 py-3 text-sm outline-none focus:border-primary" data-testid="input-link-url" />{loadingLink && <span className="mt-1 block text-[11px] text-muted-foreground">Finding the page details…</span>}{linkError && <span className="mt-1 block text-[11px] text-primary">{linkError}</span>}</label>}
+    {mode === 'photo' && <div className="mb-3">
+      <input ref={fileRef} type="file" accept="image/*" capture="environment" onChange={event => void handlePhoto(event.target.files?.[0])} className="hidden" data-testid="input-photo-file" />
+      {photo ? <div className="relative overflow-hidden rounded-2xl"><img src={photo} alt="Selected photo preview" className="h-44 w-full object-cover" /><button type="button" onClick={() => { setPhoto(''); if (fileRef.current) fileRef.current.value = ''; }} className="absolute right-2 top-2 rounded-full bg-black/60 p-2 text-white" aria-label="Remove selected photo" data-testid="button-remove-photo"><X size={15} /></button></div>
+        : <button type="button" onClick={() => fileRef.current?.click()} className="flex h-32 w-full flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-border bg-card text-muted-foreground hover:border-primary/50" data-testid="button-choose-photo"><ImagePlus size={23} /><span className="text-xs font-semibold">Choose or take a photo</span><span className="text-[10px]">Compressed for this device</span></button>}
+    </div>}
+    {mode !== 'note' && <label className="mb-3 block"><span className="mb-1.5 block text-xs font-semibold">{mode === 'link' ? 'Give it a name' : 'Caption (optional)'}</span><input value={title} onChange={event => setTitle(event.target.value)} placeholder={mode === 'link' ? 'Page title' : 'What should future you know?'} className="w-full rounded-xl border border-border bg-card px-3.5 py-3 text-sm outline-none focus:border-primary" data-testid="input-capture-title" /></label>}
+    <label className="block"><span className="mb-1.5 block text-xs font-semibold">{mode === 'note' ? 'Your note' : mode === 'link' ? 'A note (optional)' : 'Extra detail (optional)'}</span><textarea value={text} onChange={event => setText(event.target.value)} rows={mode === 'note' ? 4 : 2} placeholder={mode === 'note' ? 'Type it before you forget…' : 'Add a little context…'} className="w-full resize-none rounded-xl border border-border bg-card px-3.5 py-3 text-sm leading-5 outline-none focus:border-primary" data-testid="input-capture-text" /></label>
+    <div className="mt-4">
+      <div className="mb-2 flex items-center justify-between"><span className="text-xs font-semibold">Tag</span>{matchedTag && !manualTag && <span className="rounded-full bg-secondary px-2 py-1 text-[10px] font-medium text-primary" data-testid="badge-auto-tagged">Auto-tagged</span>}</div>
+      <div className="flex flex-wrap gap-2"><button type="button" onClick={() => { setManualTag(true); setTagId(undefined); }} className={`rounded-full border px-3 py-1.5 text-[11px] font-semibold ${!selectedTag ? 'border-foreground bg-foreground text-background' : 'border-border bg-card text-muted-foreground'}`} data-testid="button-tag-none">No tag</button>
+        {tags.map(tag => <button key={tag.id} type="button" onClick={() => { setManualTag(true); setTagId(tag.id); }} className={`rounded-full px-3 py-1.5 text-[11px] font-semibold ${selectedTag === tag.id ? 'ring-2 ring-primary/60 ring-offset-1 ring-offset-background' : ''}`} style={{ backgroundColor: tag.color, color: readableColor(tag.color) }} data-testid={`button-select-tag-${tag.id}`}>{tag.name}</button>)}</div>
+    </div>
+    <div className="mt-4"><span className="text-xs font-semibold">Keep for</span><KeepSelector value={keepFor} onChange={setKeepFor} testPrefix="capture-keep" /></div>
+    <button type="button" onClick={submit} className="mt-5 w-full rounded-full bg-foreground py-3 text-sm font-semibold text-background transition-opacity hover:opacity-90" data-testid="button-save-memory">Save to Recall</button>
+  </ModalFrame>;
 }
 
-function RoutedErrorBoundary({ children }: { children: ReactNode }) {
-  const [location] = useLocation();
-  return <ErrorBoundary resetKey={location}>{children}</ErrorBoundary>;
+function EditModal({ item, tags, onClose, onSave }: { item: SavedItem; tags: Tag[]; onClose: () => void; onSave: (item: SavedItem) => void }) {
+  const [title, setTitle] = useState(item.title); const [text, setText] = useState(item.text || '');
+  const [tagId, setTagId] = useState(item.tagId || ''); const [keepFor, setKeepFor] = useState(item.keepFor);
+  function submit() { onSave({ ...item, title: title.trim() || 'Untitled memory', text: text.trim() || undefined, tagId: tagId || undefined, keepFor, expiresAt: item.archivedAt ? item.expiresAt : expiryFor(keepFor) }); }
+  return <ModalFrame title="Edit memory" eyebrow="Make it yours" onClose={onClose}>
+    <label className="mb-3 block"><span className="mb-1.5 block text-xs font-semibold">Title</span><input value={title} onChange={event => setTitle(event.target.value)} className="w-full rounded-xl border border-border bg-card px-3.5 py-3 text-sm outline-none focus:border-primary" data-testid="input-edit-title" /></label>
+    <label className="mb-3 block"><span className="mb-1.5 block text-xs font-semibold">{item.kind === 'photo' ? 'Caption' : item.kind === 'link' ? 'Note' : 'Note text'}</span><textarea value={text} onChange={event => setText(event.target.value)} rows={3} className="w-full resize-none rounded-xl border border-border bg-card px-3.5 py-3 text-sm outline-none focus:border-primary" data-testid="input-edit-text" /></label>
+    {item.url && <div className="mb-3 rounded-xl bg-secondary px-3 py-2 text-xs text-muted-foreground"><ExternalLink size={13} className="mr-1 inline" />{item.url}</div>}
+    <div className="mb-4"><span className="text-xs font-semibold">Tag</span><div className="mt-2 flex flex-wrap gap-2"><button type="button" onClick={() => setTagId('')} className={`rounded-full border px-3 py-1.5 text-[11px] font-semibold ${!tagId ? 'border-foreground bg-foreground text-background' : 'border-border text-muted-foreground'}`} data-testid="edit-tag-none">No tag</button>{tags.map(tag => <button key={tag.id} type="button" onClick={() => setTagId(tag.id)} className={`rounded-full px-3 py-1.5 text-[11px] font-semibold ${tagId === tag.id ? 'ring-2 ring-primary/60' : ''}`} style={{ backgroundColor: tag.color, color: readableColor(tag.color) }} data-testid={`edit-tag-${tag.id}`}>{tag.name}</button>)}</div></div>
+    <span className="text-xs font-semibold">Keep for</span><KeepSelector value={keepFor} onChange={setKeepFor} testPrefix="edit-keep" />
+    <button type="button" onClick={submit} className="mt-5 w-full rounded-full bg-foreground py-3 text-sm font-semibold text-background" data-testid="button-save-edit">Save changes</button>
+  </ModalFrame>;
 }
 
-function App() {
-  return (
-    <QueryClientProvider client={queryClient}>
-      <TooltipProvider>
-        <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
-          <Router />
-        </WouterRouter>
-        <Toaster />
-      </TooltipProvider>
-    </QueryClientProvider>
-  );
+function TagEditor({ tag, onClose, onSave }: { tag: Tag; onClose: () => void; onSave: (tag: Tag) => void }) {
+  const [name, setName] = useState(tag.name); const [color, setColor] = useState(tag.color);
+  const [keywords, setKeywords] = useState(tag.triggerKeywords.join(', ')); const [moments, setMoments] = useState<Moment[]>(tag.contextMoments);
+  function toggle(moment: Moment) { setMoments(previous => previous.includes(moment) ? previous.filter(value => value !== moment) : [...previous, moment]); }
+  function submit() {
+    const cleanName = name.trim(); if (!cleanName) return;
+    onSave({ ...tag, name: cleanName, color, triggerKeywords: [...new Set(keywords.split(',').map(value => value.trim()).filter(Boolean))], contextMoments: moments });
+  }
+  return <ModalFrame title={tag.name ? 'Edit tag' : 'New tag'} eyebrow="Make a useful little label" onClose={onClose}>
+    <label className="mb-4 block"><span className="mb-1.5 block text-xs font-semibold">Tag name</span><input value={name} onChange={event => setName(event.target.value)} autoFocus maxLength={30} placeholder="A name you'll remember" className="w-full rounded-xl border border-border bg-card px-3.5 py-3 text-sm outline-none focus:border-primary" data-testid="input-tag-name" /></label>
+    <div className="mb-4"><span className="mb-2 block text-xs font-semibold">Color</span><div className="flex flex-wrap items-center gap-2">
+      {COLORS.map(swatch => <button key={swatch} type="button" aria-label={`Choose ${swatch} tag color`} aria-pressed={color === swatch} onClick={() => setColor(swatch)} className={`h-8 w-8 rounded-full border border-border ${color === swatch ? 'ring-2 ring-primary ring-offset-2 ring-offset-background' : ''}`} style={{ backgroundColor: swatch }} data-testid={`swatch-${swatch.slice(1)}`} />)}
+      <label className="relative flex h-9 w-9 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-border bg-card" title="Choose any color"><input type="color" value={color} onChange={event => setColor(event.target.value)} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" aria-label="Custom tag color" data-testid="input-tag-color" /><span className="text-[10px] font-bold" style={{ color }}>Aa</span></label>
+      <span className="rounded-full px-3 py-1.5 text-[11px] font-semibold" style={{ backgroundColor: color, color: readableColor(color) }} data-testid="preview-tag-pill">{name || 'Preview tag'}</span>
+    </div></div>
+    <fieldset className="mb-4"><legend className="mb-2 text-xs font-semibold">Show up in these moments</legend><div className="grid grid-cols-2 gap-2">{MOMENTS.map(moment => <button key={moment} type="button" aria-pressed={moments.includes(moment)} onClick={() => toggle(moment)} className={`rounded-xl border px-2.5 py-2.5 text-left text-[11px] font-medium ${moments.includes(moment) ? 'border-primary/60 bg-accent/50 text-foreground' : 'border-border bg-card text-muted-foreground'}`} data-testid={`moment-toggle-${moment.toLowerCase().replaceAll(' ', '-')}`}>{moments.includes(moment) && <Check size={12} className="mr-1 inline" />}{momentLabel[moment]}</button>)}</div></fieldset>
+    <label className="block"><span className="mb-1.5 block text-xs font-semibold">Trigger keywords</span><textarea value={keywords} onChange={event => setKeywords(event.target.value)} rows={3} placeholder="flowers, gift, birthday" className="w-full resize-none rounded-xl border border-border bg-card px-3.5 py-3 text-sm outline-none focus:border-primary" data-testid="input-tag-keywords" /><small className="mt-1 block text-[10px] text-muted-foreground">Comma-separated. Longer matches take priority.</small></label>
+    <button type="button" onClick={submit} disabled={!name.trim()} className="mt-5 w-full rounded-full bg-foreground py-3 text-sm font-semibold text-background disabled:opacity-40" data-testid="button-save-tag">Save tag</button>
+  </ModalFrame>;
 }
-
-export default App;
+function ConfirmDialog({ title, text, onCancel, onConfirm }: { title: string; text: string; onCancel: () => void; onConfirm: () => void }) {
+  return <ModalFrame title={title} onClose={onCancel}><p className="text-sm leading-6 text-muted-foreground">{text}</p><div className="mt-5 grid grid-cols-2 gap-2"><button type="button" onClick={onCancel} className="rounded-full border border-border py-2.5 text-xs font-semibold" data-testid="button-cancel-delete">Keep it</button><button type="button" onClick={onConfirm} className="rounded-full bg-destructive py-2.5 text-xs font-semibold text-destructive-foreground" data-testid="button-confirm-delete">Delete memory</button></div></ModalFrame>;
+}
+function Router() { return <Switch><Route path="/" component={RecallApp} /><Route><RecallApp /></Route></Switch>; }
+export default function App() {
+  return <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}><Router /></WouterRouter>;
+}
