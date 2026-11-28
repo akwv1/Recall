@@ -171,7 +171,7 @@ function RecallApp() {
             />
             <span className="font-serif text-[22px] font-semibold tracking-[-.04em]">Recall</span>
           </button>
-          <div className="flex items-center gap-2 shrink-0">
+             <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setTutorialOpen(true)}
@@ -239,10 +239,68 @@ function RecallApp() {
           <p className="text-[11px] font-semibold uppercase tracking-[.15em] text-primary">All yours, all local</p>
           <h1 className="mt-1 font-serif text-[38px] leading-tight tracking-[-.055em]">Your profile</h1>
           <div className="mt-5 rounded-2xl border border-border bg-card p-4">
-            <div className="flex items-center gap-3">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-secondary font-serif text-lg font-semibold">{(vault.profile.displayName[0] || 'R').toUpperCase()}</div>
-              <label className="min-w-0 flex-1"><span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Display name</span>
-                <input value={vault.profile.displayName} maxLength={32} onChange={event => updateProfile({ displayName: event.target.value })} className="mt-0.5 block w-full border-b border-border bg-transparent py-1 text-sm font-semibold outline-none focus:border-primary" data-testid="input-display-name" /></label>
+                 <div className="flex items-center gap-3.5">
+              <label className="group relative flex h-14 w-14 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-border bg-secondary font-serif text-lg font-semibold">
+                {vault.profile.avatar ? (
+                  <img src={vault.profile.avatar} alt={vault.profile.displayName} className="h-full w-full object-cover" />
+                ) : (
+                  (vault.profile.displayName || 'R').toUpperCase()
+                )}
+                <span className="absolute inset-0 flex items-center justify-center bg-black/45 text-[10px] font-sans font-semibold text-white opacity-0 transition group-hover:opacity-100">
+                  Edit
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const dataUrl = await compressImage(file);
+                    updateProfile({ avatar: dataUrl });
+                    notify('Profile photo updated.');
+                  }}
+                />
+              </label>
+              <div className="min-w-0 flex-1">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Display name</span>
+                <input
+                  value={vault.profile.displayName}
+                  maxLength={32}
+                  onChange={event => updateProfile({ displayName: event.target.value })}
+                  className="mt-0.5 block w-full border-b border-border bg-transparent py-1 text-sm font-semibold outline-none focus:border-primary"
+                  data-testid="input-display-name"
+                />
+                <div className="mt-1.5 flex items-center gap-3 text-[11px]">
+                  <label className="cursor-pointer font-medium text-primary hover:underline">
+                    Upload photo
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const dataUrl = await compressImage(file);
+                        updateProfile({ avatar: dataUrl });
+                        notify('Profile photo updated.');
+                      }}
+                    />
+                  </label>
+                  {vault.profile.avatar && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updateProfile({ avatar: undefined });
+                        notify('Profile photo removed.');
+                      }}
+                      className="font-medium text-muted-foreground hover:text-foreground"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
           <div className="mt-4 grid grid-cols-2 gap-3">
