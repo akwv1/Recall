@@ -3,29 +3,29 @@ import { Route, Switch, Router as WouterRouter, useLocation } from 'wouter';
 import {
   Archive, ArrowLeft, ArrowUpRight, CalendarDays, Check, ChevronDown, Clock3, ExternalLink,
   FileDown, FileUp, Filter, ImagePlus, Link2, Moon, Pencil, Plus, Search, Shuffle, Sun,
-  Tag as TagIcon, Trash2, X, BookOpen, Inbox, Sparkles, RotateCcw,
+  Tag as TagIcon, Trash2, X, BookOpen, Inbox, Sparkles, RotateCcw, ChevronUp, Clock,
 } from 'lucide-react';
 import {
-  archiveExpired, autoTag, COLORS, compressImage, expiryFor, KeepFor, MOMENTS, momentNow, parseBackup,
-  Moment, persistVault, Profile, readVault, readableColor, safeUrl, SavedItem, Tag, Theme, Vault,
+  archiveExpired, autoTag, COLORS, compressImage, expiryFor, KeepFor, momentNow, parseBackup,
+  Moment, CustomShelfLife, persistVault, Profile, readVault, readableColor, safeUrl, SavedItem, Tag, Theme, Vault, ACCENT_THEMES, WEEKDAYS, shelfLifeLabel,
 } from '@/lib/recall';
 
-type Screen = 'now' | 'saved' | 'profile' | 'tags';
+type Screen = 'now' | 'saved' | 'profile' | 'tags' | 'moments';
 type Mode = 'note' | 'link' | 'photo';
 const keepOptions: { value: KeepFor; label: string }[] = [
-  { value: '24h', label: '24 hours' }, { value: '7d', label: '7 days' }, { value: 'forever', label: 'Forever' },
+  { value: '24h', label: '24 hours' }, { value: '3d', label: '3 days' }, { value: '7d', label: '7 days' },
+  { value: '30d', label: '30 days' }, { value: 'forever', label: 'Forever' }, { value: 'custom', label: 'Custom' },
 ];
-const momentLabel: Record<Moment, string> = {
-  'Morning Briefing': 'Morning briefing', 'Out & Running Errands': 'Out & running errands',
-  'Free 15 Mins': 'Free 15 mins', Weekend: 'Weekend',
-};
 function id() { return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`; }
 function dateLabel() { return new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date()); }
+function localDateInputValue(date = new Date()) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
 
 function RecallApp() {
   const [vault, setVault] = useState<Vault>(() => readVault());
   const [screen, setScreen] = useState<Screen>('now');
-  const [moment, setMoment] = useState<Moment>(() => momentNow());
+  const [moment, setMoment] = useState<string>(() => momentNow(readVault().moments));
   const [captureOpen, setCaptureOpen] = useState(false);
   const [editItem, setEditItem] = useState<SavedItem | null>(null);
   const [surprise, setSurprise] = useState<SavedItem | null>(null);
@@ -36,6 +36,7 @@ function RecallApp() {
   const [filterTag, setFilterTag] = useState('');
   const [tagDraft, setTagDraft] = useState<Tag | null>(null);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<{ title: string; text: string; confirmLabel: string; run: () => void } | null>(null);
   const [importMessage, setImportMessage] = useState('');
   const importRef = useRef<HTMLInputElement>(null);
   const [location, setLocation] = useLocation();
@@ -59,7 +60,19 @@ function RecallApp() {
     }), 60_000);
     return () => window.clearInterval(timer);
   }, []);
-  useEffect(() => { document.documentElement.classList.toggle('dark', vault.profile.theme === 'dark'); }, [vault.profile.theme]);
+  useEffect(() => {
+    const refreshMoment = () => { if (document.visibilityState === 'visible') setMoment(momentNow(vault.moments)); };
+    document.addEventListener('visibilitychange', refreshMoment);
+    return () => document.removeEventListener('visibilitychange', refreshMoment);
+  }, [vault.moments]);
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('dark', vault.profile.theme === 'dark');
+    root.dataset.theme = vault.profile.accentTheme || 'warm-paper';
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    const palette = ACCENT_THEMES.find(theme => theme.id === vault.profile.accentTheme) || ACCENT_THEMES[0];
+    themeMeta?.setAttribute('content', vault.profile.theme === 'dark' ? palette.dark : palette.light);
+  }, [vault.profile.theme, vault.profile.accentTheme]);
   useEffect(() => {
     if (!location || location === '/') return;
     setLocation('/');
@@ -67,6 +80,7 @@ function RecallApp() {
 
   const activeItems = useMemo(() => vault.items.filter(item => !item.archivedAt), [vault.items]);
   const archivedItems = useMemo(() => vault.items.filter(item => !!item.archivedAt), [vault.items]);
+  const currentMoment = vault.moments.find(entry => entry.id === moment);
   const nowItems = activeItems.filter(item => {
     const tag = vault.tags.find(entry => entry.id === item.tagId);
     return Boolean(tag?.contextMoments.includes(moment));
@@ -86,7 +100,7 @@ function RecallApp() {
   }
   function restoreItem(item: SavedItem) {
     updateVault({ ...vault, items: vault.items.map(current => current.id === item.id
-      ? { ...current, archivedAt: undefined, archivedReason: undefined, expiresAt: expiryFor(current.keepFor) } : current) }, 'Back in your active vault.');
+      ? { ...current, archivedAt: undefined, archivedReason: undefined, expiresAt: expiryFor(current.keepFor, current.customShelfLife) } : current) }, 'Back in your active vault.');
   }
   function deleteItem(itemId: string) {
     updateVault({ ...vault, items: vault.items.filter(item => item.id !== itemId) }, 'Permanently deleted.');
@@ -107,21 +121,22 @@ function RecallApp() {
   }
   async function importBackup(file?: File) {
     if (!file) return;
-    if (!window.confirm('Importing a backup replaces the memories, tags, and settings currently saved on this device. Export your current vault first if you want to keep a copy. Continue?')) {
-      if (importRef.current) importRef.current.value = '';
-      return;
-    }
-    try {
-      const next = parseBackup(JSON.parse(await file.text()) as unknown);
-      if (updateVault(next)) { setImportMessage('Backup restored successfully.'); setVault(next); }
-    } catch (error) { setImportMessage(error instanceof Error ? error.message : 'Could not read this backup.'); }
-    if (importRef.current) importRef.current.value = '';
+    setConfirmAction({
+      title: 'Replace this vault?',
+      text: 'Importing a backup replaces the memories, tags, moments, and settings currently saved on this device. Export a copy first if you want to keep them.',
+      confirmLabel: 'Import backup',
+      run: async () => {
+        try {
+          const next = parseBackup(JSON.parse(await file.text()) as unknown);
+          if (updateVault(next)) { setImportMessage('Backup restored successfully.'); setVault(next); setMoment(momentNow(next.moments)); }
+        } catch (error) { setImportMessage(error instanceof Error ? error.message : 'Could not read this backup.'); }
+        if (importRef.current) importRef.current.value = '';
+      },
+    });
   }
   function clearArchived() {
     if (!archivedItems.length) { notify('Your archive is already clear.'); return; }
-    if (window.confirm(`Permanently delete ${archivedItems.length} archived ${archivedItems.length === 1 ? 'memory' : 'memories'}?`)) {
-      updateVault({ ...vault, items: activeItems }, 'Archived memories cleared.');
-    }
+    setConfirmAction({ title: 'Clear the archive?', text: `Permanently delete ${archivedItems.length} archived ${archivedItems.length === 1 ? 'memory' : 'memories'} from this device?`, confirmLabel: 'Clear archive', run: () => updateVault({ ...vault, items: activeItems }, 'Archived memories cleared.') });
   }
   function saveTag(tag: Tag) {
     const exists = vault.tags.some(current => current.id === tag.id);
@@ -129,9 +144,10 @@ function RecallApp() {
     if (updateVault({ ...vault, tags }, exists ? 'Tag updated.' : 'Tag created.')) setTagDraft(null);
   }
   function removeTag(tagId: string) {
-    if (!window.confirm('Delete this tag? Saved memories will stay in your vault without a tag.')) return;
-    updateVault({ ...vault, tags: vault.tags.filter(tag => tag.id !== tagId), items: vault.items.map(item => item.tagId === tagId ? { ...item, tagId: undefined } : item) }, 'Tag removed.');
-    if (filterTag === tagId) setFilterTag('');
+    setConfirmAction({ title: 'Delete this tag?', text: 'Saved memories will stay in your vault without a tag.', confirmLabel: 'Delete tag', run: () => {
+      updateVault({ ...vault, tags: vault.tags.filter(tag => tag.id !== tagId), items: vault.items.map(item => item.tagId === tagId ? { ...item, tagId: undefined } : item) }, 'Tag removed.');
+      if (filterTag === tagId) setFilterTag('');
+    } });
   }
   function surpriseMe() {
     if (!activeItems.length) { notify('Save a memory first and it can surprise you later.'); return; }
@@ -163,13 +179,13 @@ function RecallApp() {
               <Shuffle size={13} /> Surprise me
             </button>
           </div>
-          <div className="mt-6 flex gap-2 overflow-x-auto pb-2" role="tablist" aria-label="Choose a context moment">
-            {MOMENTS.map(entry => <button key={entry} type="button" role="tab" aria-selected={moment === entry} onClick={() => setMoment(entry)}
-              className={`shrink-0 rounded-full px-3.5 py-2 text-[11px] font-medium transition-colors ${moment === entry ? 'bg-foreground text-background' : 'border border-border bg-card text-muted-foreground hover:text-foreground'}`}
-              data-testid={`moment-${entry.toLowerCase().replaceAll(' ', '-')}`}>{momentLabel[entry]}</button>)}
+          <div className="no-scrollbar mt-6 flex gap-2 overflow-x-auto pb-2" role="tablist" aria-label="Choose a context moment">
+            {[...vault.moments].sort((a, b) => a.order - b.order).map(entry => <button key={entry.id} type="button" role="tab" aria-selected={moment === entry.id} onClick={() => setMoment(entry.id)}
+              className={`shrink-0 rounded-full px-3.5 py-2 text-[11px] font-medium transition-colors ${moment === entry.id ? 'bg-foreground text-background' : 'border border-border bg-card text-muted-foreground hover:text-foreground'}`}
+              data-testid={`moment-${entry.id}`}>{entry.name}</button>)}
           </div>
           <div className="mb-4 mt-5 flex items-center justify-between">
-            <p className="text-xs font-semibold text-muted-foreground">{nowItems.length} {nowItems.length === 1 ? 'memory' : 'memories'} for this moment</p>
+            <p className="text-xs font-semibold text-muted-foreground">{nowItems.length} {nowItems.length === 1 ? 'memory' : 'memories'} for {currentMoment?.name || 'this moment'}</p>
             <button type="button" onClick={() => { setScreen('saved'); setArchivedView(false); }} className="text-xs font-semibold text-primary hover:underline" data-testid="link-all-saved">Browse all</button>
           </div>
           {nowItems.length ? <div className="space-y-3">{nowItems.map(item => <MemoryCard key={item.id} item={item} tags={vault.tags}
@@ -187,7 +203,7 @@ function RecallApp() {
             <Search size={16} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search your memories" className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground" aria-label="Search saved memories" data-testid="input-search" />
             {query && <button type="button" onClick={() => setQuery('')} aria-label="Clear search" data-testid="button-clear-search"><X size={15} /></button>}
           </label>
-          <div className="mt-3 flex gap-2 overflow-x-auto pb-2">
+          <div className="no-scrollbar mt-3 flex gap-2 overflow-x-auto pb-2">
             <button type="button" onClick={() => setFilterTag('')} className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-medium ${!filterTag ? 'bg-foreground text-background' : 'border border-border bg-card text-muted-foreground'}`} data-testid="filter-tag-all"><Filter size={12} className="mr-1 inline" />All tags</button>
             {vault.tags.map(tag => <button key={tag.id} type="button" onClick={() => setFilterTag(filterTag === tag.id ? '' : tag.id)}
               className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-medium ${filterTag === tag.id ? 'ring-2 ring-primary/50' : ''}`} style={{ backgroundColor: tag.color, color: readableColor(tag.color) }} data-testid={`filter-tag-${tag.id}`}>{tag.name}</button>)}
@@ -217,7 +233,7 @@ function RecallApp() {
             <div className="rounded-2xl border border-border bg-card p-4">
               <div className="flex items-center gap-2"><Clock3 size={16} className="text-primary" /><h2 className="text-sm font-semibold">Default shelf life</h2></div>
               <p className="mt-1 text-xs text-muted-foreground">New memories stay active for…</p>
-              <KeepSelector value={vault.profile.defaultKeepFor} onChange={value => updateProfile({ defaultKeepFor: value })} testPrefix="profile-keep" />
+              <KeepSelector value={vault.profile.defaultKeepFor} customValue={vault.profile.defaultCustomShelfLife} onChange={(value, custom) => updateProfile({ defaultKeepFor: value, defaultCustomShelfLife: custom })} testPrefix="profile-keep" />
             </div>
             <div className="rounded-2xl border border-border bg-card p-4">
               <div className="flex items-center justify-between">
@@ -226,7 +242,15 @@ function RecallApp() {
                   {(['light', 'dark'] as Theme[]).map(theme => <button key={theme} type="button" onClick={() => updateProfile({ theme })} aria-pressed={vault.profile.theme === theme} className={`rounded-full px-3 py-1.5 text-[11px] font-semibold capitalize ${vault.profile.theme === theme ? 'bg-card shadow-sm' : 'text-muted-foreground'}`} data-testid={`button-theme-${theme}`}>{theme}</button>)}
                 </div>
               </div>
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                {ACCENT_THEMES.map(theme => <button key={theme.id} type="button" onClick={() => updateProfile({ accentTheme: theme.id })} aria-pressed={vault.profile.accentTheme === theme.id} className={`flex min-h-12 items-center gap-2 rounded-xl border px-3 text-left text-xs font-semibold ${vault.profile.accentTheme === theme.id ? 'border-primary bg-accent/40' : 'border-border bg-secondary'}`} data-testid={`button-accent-${theme.id}`}>
+                  <span className="h-5 w-5 shrink-0 rounded-full border border-black/10" style={{ background: theme.light, boxShadow: `inset 0 -8px 0 ${theme.dark}` }} /><span>{theme.label}</span>{vault.profile.accentTheme === theme.id && <Check size={14} className="ml-auto text-primary" />}
+                </button>)}
+              </div>
             </div>
+            <button type="button" onClick={() => setScreen('moments')} className="flex w-full items-center justify-between rounded-2xl border border-border bg-card p-4 text-left hover:border-primary/40" data-testid="button-manage-moments">
+              <span className="flex items-center gap-3"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-secondary"><Clock size={17} /></span><span><strong className="block text-sm">Manage moments</strong><small className="text-xs text-muted-foreground">{vault.moments.length} context moments · days and hours</small></span></span><ChevronDown className="-rotate-90 text-muted-foreground" size={17} />
+            </button>
             <button type="button" onClick={() => setScreen('tags')} className="flex w-full items-center justify-between rounded-2xl border border-border bg-card p-4 text-left hover:border-primary/40" data-testid="button-manage-tags">
               <span className="flex items-center gap-3"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-secondary"><TagIcon size={17} /></span><span><strong className="block text-sm">Manage tags</strong><small className="text-xs text-muted-foreground">{vault.tags.length} tags · moments and trigger words</small></span></span><ChevronDown className="-rotate-90 text-muted-foreground" size={17} />
             </button>
@@ -261,15 +285,23 @@ function RecallApp() {
             </article>)}
           </div>
         </section>}
+        {screen === 'moments' && <MomentsManager moments={vault.moments} onBack={() => setScreen('profile')} onSave={moments => {
+          updateVault({ ...vault, moments, tags: vault.tags.map(tag => ({ ...tag, contextMoments: tag.contextMoments.filter(momentId => moments.some(entry => entry.id === momentId)) })) });
+          if (!moments.some(entry => entry.id === moment)) setMoment(momentNow(moments));
+        }} onDelete={(entry) => setConfirmAction({ title: `Delete “${entry.name}”?`, text: 'Its tag connections will be removed. Saved memories remain safely in your vault.', confirmLabel: 'Delete moment', run: () => {
+          const moments = vault.moments.filter(current => current.id !== entry.id).map((current, index) => ({ ...current, order: index }));
+          updateVault({ ...vault, moments, tags: vault.tags.map(tag => ({ ...tag, contextMoments: tag.contextMoments.filter(momentId => momentId !== entry.id) })) });
+          if (moment === entry.id) setMoment(momentNow(moments));
+        } })} />}
         <nav aria-label="Main navigation" className="safe-bottom fixed inset-x-0 bottom-0 z-30 mx-auto flex max-w-md items-center justify-around border-t border-border/80 bg-background/95 px-5 pt-2.5 backdrop-blur-md">
           <button type="button" onClick={() => setScreen('now')} aria-current={screen === 'now' ? 'page' : undefined} className={`flex min-w-[76px] flex-col items-center gap-1 py-1 text-[10px] font-semibold ${screen === 'now' ? 'text-primary' : 'text-muted-foreground'}`} data-testid="nav-right-now"><Sparkles size={18} strokeWidth={1.8} /><span>Right now</span></button>
           <button type="button" onClick={() => setCaptureOpen(true)} aria-label="Capture a memory" className="-mt-7 flex h-[58px] w-[58px] items-center justify-center rounded-full border-[5px] border-background bg-primary text-primary-foreground shadow-md transition-transform hover:-translate-y-1 active:scale-95" data-testid="button-capture"><Plus size={23} strokeWidth={2.2} /></button>
           <button type="button" onClick={() => setScreen('saved')} aria-current={screen === 'saved' ? 'page' : undefined} className={`flex min-w-[76px] flex-col items-center gap-1 py-1 text-[10px] font-semibold ${screen === 'saved' ? 'text-primary' : 'text-muted-foreground'}`} data-testid="nav-all-saved"><Archive size={18} strokeWidth={1.8} /><span>All saved</span></button>
         </nav>
       </div>
-      {captureOpen && <CaptureModal tags={vault.tags} defaultKeepFor={vault.profile.defaultKeepFor} onClose={() => setCaptureOpen(false)} onSave={addItem} notify={notify} />}
+      {captureOpen && <CaptureModal tags={vault.tags} defaultKeepFor={vault.profile.defaultKeepFor} defaultCustomShelfLife={vault.profile.defaultCustomShelfLife} onClose={() => setCaptureOpen(false)} onSave={addItem} notify={notify} />}
       {editItem && <EditModal item={editItem} tags={vault.tags} onClose={() => setEditItem(null)} onSave={saveEdit} />}
-      {tagDraft && <TagEditor tag={tagDraft} onClose={() => setTagDraft(null)} onSave={saveTag} />}
+      {tagDraft && <TagEditor tag={tagDraft} moments={vault.moments} onClose={() => setTagDraft(null)} onSave={saveTag} />}
       {surprise && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-5" role="dialog" aria-modal="true" aria-label="Surprise memory">
         <div className="w-full max-w-sm rounded-[26px] border border-border bg-card p-5 shadow-xl animate-appear"><div className="mb-4 flex items-center justify-between"><span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-primary"><Shuffle size={14} /> A little nudge</span><CloseButton onClick={() => setSurprise(null)} /></div>
           <MemoryCard item={surprise} tags={vault.tags} onDone={() => { archiveItem(surprise); setSurprise(null); }} onEdit={() => { setEditItem(surprise); setSurprise(null); }} onPreview={setPreview} />
@@ -278,6 +310,7 @@ function RecallApp() {
       {preview && <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 p-3" role="dialog" aria-modal="true" aria-label="Photo preview" onClick={() => setPreview(null)}>
         <button type="button" onClick={() => setPreview(null)} aria-label="Close photo preview" className="absolute right-5 top-5 rounded-full bg-white/15 p-2 text-white" data-testid="button-close-preview"><X size={20} /></button><img src={preview} alt="Saved photo expanded" className="max-h-[90vh] max-w-full rounded-xl object-contain" onClick={event => event.stopPropagation()} data-testid="img-photo-fullscreen" /></div>}
       {pendingDelete && <ConfirmDialog title="Delete this memory?" text="It will be removed from this device for good." onCancel={() => setPendingDelete(null)} onConfirm={() => deleteItem(pendingDelete)} />}
+      {confirmAction && <ConfirmDialog title={confirmAction.title} text={confirmAction.text} confirmLabel={confirmAction.confirmLabel} onCancel={() => { setConfirmAction(null); if (importRef.current) importRef.current.value = ''; }} onConfirm={() => { const action = confirmAction.run; setConfirmAction(null); void action(); }} />}
       {toast && <div role="status" className="fixed bottom-24 left-1/2 z-[80] -translate-x-1/2 rounded-full bg-foreground px-4 py-2.5 text-xs font-medium text-background shadow-lg" data-testid="status-toast">{toast}</div>}
     </main>
   );
@@ -293,12 +326,59 @@ function EmptyState({ icon, title, text, action }: { icon: React.ReactNode; titl
     {action && <button type="button" onClick={action} className="mt-4 rounded-full bg-foreground px-4 py-2.5 text-xs font-semibold text-background" data-testid="button-empty-capture">Save something</button>}
   </div>;
 }
-function KeepSelector({ value, onChange, testPrefix }: { value: KeepFor; onChange: (value: KeepFor) => void; testPrefix: string }) {
-  return <div className="mt-3 grid grid-cols-3 gap-1.5">
-    {keepOptions.map(option => <button key={option.value} type="button" aria-pressed={value === option.value} onClick={() => onChange(option.value)}
+function KeepSelector({ value, customValue, onChange, testPrefix }: { value: KeepFor; customValue?: CustomShelfLife; onChange: (value: KeepFor, custom?: CustomShelfLife) => void; testPrefix: string }) {
+  const custom = customValue || { mode: 'duration' as const, amount: 3, unit: 'days' as const };
+  return <div className="mt-3">
+    <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+    {keepOptions.map(option => <button key={option.value} type="button" aria-pressed={value === option.value} onClick={() => onChange(option.value, option.value === 'custom' ? custom : undefined)}
       className={`rounded-full border px-2 py-2 text-[11px] font-semibold transition-colors ${value === option.value ? 'border-foreground bg-foreground text-background' : 'border-border bg-secondary text-muted-foreground hover:text-foreground'}`}
       data-testid={`${testPrefix}-${option.value}`}>{option.label}</button>)}
+    </div>
+    {value === 'custom' && <div className="mt-3 rounded-xl bg-secondary/70 p-3">
+      <div className="mb-2 grid grid-cols-2 gap-2">
+        {(['duration', 'date'] as const).map(mode => <button key={mode} type="button" aria-pressed={custom.mode === mode} onClick={() => { const future = new Date(); future.setDate(future.getDate() + 3); onChange('custom', mode === 'date' ? { mode, date: custom.mode === 'date' ? custom.date : localDateInputValue(future) } : custom.mode === 'duration' ? custom : { mode, amount: 3, unit: 'days' }); }} className={`rounded-lg py-2 text-[11px] font-semibold capitalize ${custom.mode === mode ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground'}`} data-testid={`${testPrefix}-custom-${mode}`}>{mode === 'date' ? 'Exact date' : 'Duration'}</button>)}
+      </div>
+      {custom.mode === 'duration' ? <div className="flex gap-2">
+         <label className="min-w-0 flex-1"><span className="sr-only">Custom amount</span><input type="number" min="1" max="87600" value={custom.amount} onChange={event => onChange('custom', { ...custom, amount: Math.min(87600, Math.max(1, Number(event.target.value) || 1)) })} className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm" data-testid={`${testPrefix}-custom-amount`} /></label>
+        <select aria-label="Custom duration unit" value={custom.unit} onChange={event => onChange('custom', { ...custom, unit: event.target.value as 'hours' | 'days' })} className="rounded-lg border border-border bg-card px-3 text-sm" data-testid={`${testPrefix}-custom-unit`}><option value="hours">Hours</option><option value="days">Days</option></select>
+       </div> : <label className="block"><span className="sr-only">Expiry date</span><input type="date" min={localDateInputValue()} value={custom.date} onChange={event => { if (event.target.value) onChange('custom', { ...custom, date: event.target.value }); }} className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm" data-testid={`${testPrefix}-custom-date`} /></label>}
+    </div>}
   </div>;
+}
+function MomentsManager({ moments, onBack, onSave, onDelete }: { moments: Moment[]; onBack: () => void; onSave: (moments: Moment[]) => void; onDelete: (moment: Moment) => void }) {
+  const [newName, setNewName] = useState('');
+  const ordered = [...moments].sort((a, b) => a.order - b.order);
+  function update(idValue: string, patch: Partial<Moment>) { onSave(ordered.map(entry => entry.id === idValue ? { ...entry, ...patch } : entry)); }
+  function reorder(index: number, direction: -1 | 1) {
+    const next = [...ordered]; const target = index + direction; if (target < 0 || target >= next.length) return;
+    [next[index], next[target]] = [next[target], next[index]];
+    onSave(next.map((entry, order) => ({ ...entry, order })));
+  }
+  function add() {
+    const name = newName.trim(); if (!name) return;
+    onSave([...ordered, { id: id(), name, days: [1, 2, 3, 4, 5], startTime: '09:00', endTime: '17:00', allDay: false, order: ordered.length }]); setNewName('');
+  }
+  return <section className="animate-appear">
+    <button type="button" onClick={onBack} className="mb-4 inline-flex items-center gap-2 text-xs font-semibold text-muted-foreground hover:text-foreground" data-testid="button-back-moments"><ArrowLeft size={15} /> Profile</button>
+    <p className="text-[11px] font-semibold uppercase tracking-[.15em] text-primary">Your day, your rhythm</p>
+    <div className="mt-1 flex items-end justify-between"><div><h1 className="font-serif text-[38px] leading-tight tracking-[-.055em]">Moments</h1><p className="mt-1 text-sm text-muted-foreground">Choose when each context finds you.</p></div><span className="rounded-full bg-secondary px-3 py-1.5 text-[10px] font-semibold text-muted-foreground">{moments.length} saved</span></div>
+    <div className="mt-5 space-y-3">{ordered.map((entry, index) => <article key={entry.id} className="rounded-2xl border border-border bg-card p-4" data-testid={`moment-card-${entry.id}`}>
+      <div className="flex items-center gap-2"><input value={entry.name} onChange={event => { if (event.target.value.trim()) update(entry.id, { name: event.target.value }); }} maxLength={36} aria-label={`Moment name ${entry.name}`} className="min-w-0 flex-1 border-b border-transparent bg-transparent py-1 font-semibold outline-none focus:border-primary" data-testid={`input-moment-name-${entry.id}`} />
+        <button type="button" onClick={() => reorder(index, -1)} disabled={!index} aria-label={`Move ${entry.name} up`} className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-secondary disabled:opacity-30"><ChevronUp size={17} /></button>
+        <button type="button" onClick={() => reorder(index, 1)} disabled={index === ordered.length - 1} aria-label={`Move ${entry.name} down`} className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-secondary disabled:opacity-30"><ChevronDown size={17} /></button>
+        <button type="button" onClick={() => onDelete(entry)} aria-label={`Delete ${entry.name}`} className="flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-destructive"><Trash2 size={15} /></button>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-1.5">{WEEKDAYS.map(day => <button key={day.id} type="button" aria-pressed={entry.days.includes(day.id)} onClick={() => update(entry.id, { days: entry.days.includes(day.id) ? entry.days.filter(value => value !== day.id) : [...entry.days, day.id].sort() })} className={`min-w-10 rounded-full border px-2 py-1.5 text-[10px] font-semibold ${entry.days.includes(day.id) ? 'border-primary bg-accent/50 text-foreground' : 'border-border text-muted-foreground'}`} data-testid={`moment-day-${entry.id}-${day.id}`}>{day.short}</button>)}</div>
+      <div className="mt-3 flex items-center justify-between gap-3">
+        <label className="flex items-center gap-2 text-[11px] font-medium text-muted-foreground"><input type="checkbox" checked={entry.allDay} onChange={event => update(entry.id, { allDay: event.target.checked })} className="h-4 w-4 accent-primary" data-testid={`moment-allday-${entry.id}`} />All day</label>
+        {!entry.allDay && <div className="flex items-center gap-2"><input type="time" aria-label={`${entry.name} start time`} value={entry.startTime} onChange={event => { if (/^([01]\d|2[0-3]):[0-5]\d$/.test(event.target.value)) update(entry.id, { startTime: event.target.value }); }} className="rounded-lg border border-border bg-secondary px-2 py-2 text-xs" data-testid={`moment-start-${entry.id}`} /><span className="text-xs text-muted-foreground">to</span><input type="time" aria-label={`${entry.name} end time`} value={entry.endTime} onChange={event => { if (/^([01]\d|2[0-3]):[0-5]\d$/.test(event.target.value)) update(entry.id, { endTime: event.target.value }); }} className="rounded-lg border border-border bg-secondary px-2 py-2 text-xs" data-testid={`moment-end-${entry.id}`} /></div>}
+      </div>
+    </article>)}</div>
+    <form className="mt-4 flex gap-2 rounded-2xl border border-dashed border-border bg-card p-3" onSubmit={event => { event.preventDefault(); add(); }}>
+      <input value={newName} onChange={event => setNewName(event.target.value)} maxLength={36} placeholder="A new moment…" aria-label="New moment name" className="min-w-0 flex-1 bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground" data-testid="input-new-moment" />
+      <button type="submit" disabled={!newName.trim()} className="flex h-10 items-center gap-1.5 rounded-full bg-foreground px-4 text-xs font-semibold text-background disabled:opacity-40" data-testid="button-add-moment"><Plus size={14} />Add</button>
+    </form>
+  </section>;
 }
 function TagPill({ tag }: { tag?: Tag }) {
   if (!tag) return <span className="inline-flex items-center rounded-full bg-secondary px-2.5 py-1 text-[10px] font-semibold text-muted-foreground">Untagged</span>;
@@ -327,7 +407,7 @@ function MemoryCard({ item, tags, archived = false, onDone, onEdit, onPreview, o
         <button type="button" onClick={onEdit} aria-label={`Edit ${item.title}`} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground" data-testid={`button-edit-${item.id}`}><Pencil size={15} /></button>
       </div>
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2"><TagPill tag={tag} />{!archived && item.keepFor !== 'forever' && <span className="flex items-center gap-1 text-[10px] text-muted-foreground"><Clock3 size={11} />{item.keepFor === '24h' ? '24 hours' : '7 days'}</span>}</div>
+        <div className="flex items-center gap-2"><TagPill tag={tag} />{!archived && item.keepFor !== 'forever' && <span className="flex items-center gap-1 text-[10px] text-muted-foreground"><Clock3 size={11} />{shelfLifeLabel(item.keepFor, item.customShelfLife)}</span>}</div>
         <div className="flex items-center gap-1">
           {archived ? <>
             <button type="button" onClick={onRestore} className="flex h-8 items-center gap-1 rounded-full px-2.5 text-[10px] font-semibold text-primary hover:bg-secondary" data-testid={`button-restore-${item.id}`}><RotateCcw size={12} />Restore</button>
@@ -412,13 +492,14 @@ async function fetchLinkPreview(url: string): Promise<LinkPreview> {
     warning: noembedSucceeded || isYoutube ? undefined : 'Could not fetch a page preview. You can still save this link.',
   };
 }
-function CaptureModal({ tags, defaultKeepFor, onClose, onSave, notify }: { tags: Tag[]; defaultKeepFor: KeepFor; onClose: () => void; onSave: (item: Omit<SavedItem, 'id' | 'createdAt'>) => void; notify: (message: string) => void }) {
+function CaptureModal({ tags, defaultKeepFor, defaultCustomShelfLife, onClose, onSave, notify }: { tags: Tag[]; defaultKeepFor: KeepFor; defaultCustomShelfLife?: CustomShelfLife; onClose: () => void; onSave: (item: Omit<SavedItem, 'id' | 'createdAt'>) => void; notify: (message: string) => void }) {
   const [mode, setMode] = useState<Mode>('note');
   const [text, setText] = useState('');
   const [url, setUrl] = useState('');
   const [title, setTitle] = useState('');
   const [photo, setPhoto] = useState('');
   const [keepFor, setKeepFor] = useState<KeepFor>(defaultKeepFor);
+  const [customShelfLife, setCustomShelfLife] = useState<CustomShelfLife>(defaultCustomShelfLife || { mode: 'duration', amount: 3, unit: 'days' });
   const [tagId, setTagId] = useState<string | undefined>();
   const [manualTag, setManualTag] = useState(false);
   const [loadingLink, setLoadingLink] = useState(false);
@@ -454,19 +535,20 @@ function CaptureModal({ tags, defaultKeepFor, onClose, onSave, notify }: { tags:
     catch (error) { notify(error instanceof Error ? error.message : 'Could not process that photo.'); }
   }
   async function submit() {
-    const expiresAt = expiryFor(keepFor);
+    if (keepFor === 'custom' && customShelfLife.mode === 'date' && !customShelfLife.date) { notify('Choose an expiry date.'); return; }
+    const expiresAt = expiryFor(keepFor, customShelfLife);
     if (mode === 'note') {
       const body = text.trim(); if (!body) { notify('Write a little something first.'); return; }
-      onSave({ kind: 'note', title: title.trim() || body.split('\n')[0].slice(0, 70), text: body, tagId: selectedTag, keepFor, expiresAt });
+       onSave({ kind: 'note', title: title.trim() || body.split('\n')[0].slice(0, 70), text: body, tagId: selectedTag, keepFor, customShelfLife: keepFor === 'custom' ? customShelfLife : undefined, expiresAt });
     } else if (mode === 'link') {
       const valid = safeUrl(url); if (!valid) { setLinkError('Add a valid http or https link.'); return; }
       setLoadingLink(true);
       const metadata = await lookupLink(valid);
       const hostname = new URL(valid).hostname.replace(/^www\./, '');
-      onSave({ kind: 'link', title: title.trim() || metadata.title || hostname, url: valid, thumbnailUrl: metadata.thumbnailUrl || linkThumbnail || undefined, text: text.trim() || undefined, tagId: selectedTag, keepFor, expiresAt });
+       onSave({ kind: 'link', title: title.trim() || metadata.title || hostname, url: valid, thumbnailUrl: metadata.thumbnailUrl || linkThumbnail || undefined, text: text.trim() || undefined, tagId: selectedTag, keepFor, customShelfLife: keepFor === 'custom' ? customShelfLife : undefined, expiresAt });
     } else {
       if (!photo) { notify('Choose a photo to save.'); return; }
-      onSave({ kind: 'photo', title: title.trim() || text.trim() || 'A photo to remember', text: text.trim() || undefined, photoDataUrl: photo, tagId: selectedTag, keepFor, expiresAt });
+       onSave({ kind: 'photo', title: title.trim() || text.trim() || 'A photo to remember', text: text.trim() || undefined, photoDataUrl: photo, tagId: selectedTag, keepFor, customShelfLife: keepFor === 'custom' ? customShelfLife : undefined, expiresAt });
     }
   }
   return <ModalFrame title="Save a memory" eyebrow="Capture in a moment" onClose={onClose}>
@@ -487,7 +569,7 @@ function CaptureModal({ tags, defaultKeepFor, onClose, onSave, notify }: { tags:
       <div className="flex flex-wrap gap-2"><button type="button" onClick={() => { setManualTag(true); setTagId(undefined); }} className={`rounded-full border px-3 py-1.5 text-[11px] font-semibold ${!selectedTag ? 'border-foreground bg-foreground text-background' : 'border-border bg-card text-muted-foreground'}`} data-testid="button-tag-none">No tag</button>
         {tags.map(tag => <button key={tag.id} type="button" onClick={() => { setManualTag(true); setTagId(tag.id); }} className={`rounded-full px-3 py-1.5 text-[11px] font-semibold ${selectedTag === tag.id ? 'ring-2 ring-primary/60 ring-offset-1 ring-offset-background' : ''}`} style={{ backgroundColor: tag.color, color: readableColor(tag.color) }} data-testid={`button-select-tag-${tag.id}`}>{tag.name}</button>)}</div>
     </div>
-    <div className="mt-4"><span className="text-xs font-semibold">Keep for</span><KeepSelector value={keepFor} onChange={setKeepFor} testPrefix="capture-keep" /></div>
+     <div className="mt-4"><span className="text-xs font-semibold">Keep for</span><KeepSelector value={keepFor} customValue={customShelfLife} onChange={(value, custom) => { setKeepFor(value); if (custom) setCustomShelfLife(custom); }} testPrefix="capture-keep" /></div>
     <button type="button" onClick={submit} className="mt-5 w-full rounded-full bg-foreground py-3 text-sm font-semibold text-background transition-opacity hover:opacity-90" data-testid="button-save-memory">Save to Recall</button>
   </ModalFrame>;
 }
@@ -495,39 +577,72 @@ function CaptureModal({ tags, defaultKeepFor, onClose, onSave, notify }: { tags:
 function EditModal({ item, tags, onClose, onSave }: { item: SavedItem; tags: Tag[]; onClose: () => void; onSave: (item: SavedItem) => void }) {
   const [title, setTitle] = useState(item.title); const [text, setText] = useState(item.text || '');
   const [tagId, setTagId] = useState(item.tagId || ''); const [keepFor, setKeepFor] = useState(item.keepFor);
-  function submit() { onSave({ ...item, title: title.trim() || 'Untitled memory', text: text.trim() || undefined, tagId: tagId || undefined, keepFor, expiresAt: item.archivedAt ? item.expiresAt : expiryFor(keepFor) }); }
+  const [customShelfLife, setCustomShelfLife] = useState<CustomShelfLife>(item.customShelfLife || { mode: 'duration', amount: 3, unit: 'days' });
+  function submit() { onSave({ ...item, title: title.trim() || 'Untitled memory', text: text.trim() || undefined, tagId: tagId || undefined, keepFor, customShelfLife: keepFor === 'custom' ? customShelfLife : undefined, expiresAt: item.archivedAt ? item.expiresAt : expiryFor(keepFor, customShelfLife) }); }
   return <ModalFrame title="Edit memory" eyebrow="Make it yours" onClose={onClose}>
     <label className="mb-3 block"><span className="mb-1.5 block text-xs font-semibold">Title</span><input value={title} onChange={event => setTitle(event.target.value)} className="w-full rounded-xl border border-border bg-card px-3.5 py-3 text-sm outline-none focus:border-primary" data-testid="input-edit-title" /></label>
     <label className="mb-3 block"><span className="mb-1.5 block text-xs font-semibold">{item.kind === 'photo' ? 'Caption' : item.kind === 'link' ? 'Note' : 'Note text'}</span><textarea value={text} onChange={event => setText(event.target.value)} rows={3} className="w-full resize-none rounded-xl border border-border bg-card px-3.5 py-3 text-sm outline-none focus:border-primary" data-testid="input-edit-text" /></label>
     {item.url && <div className="mb-3 rounded-xl bg-secondary px-3 py-2 text-xs text-muted-foreground"><ExternalLink size={13} className="mr-1 inline" />{item.url}</div>}
     <div className="mb-4"><span className="text-xs font-semibold">Tag</span><div className="mt-2 flex flex-wrap gap-2"><button type="button" onClick={() => setTagId('')} className={`rounded-full border px-3 py-1.5 text-[11px] font-semibold ${!tagId ? 'border-foreground bg-foreground text-background' : 'border-border text-muted-foreground'}`} data-testid="edit-tag-none">No tag</button>{tags.map(tag => <button key={tag.id} type="button" onClick={() => setTagId(tag.id)} className={`rounded-full px-3 py-1.5 text-[11px] font-semibold ${tagId === tag.id ? 'ring-2 ring-primary/60' : ''}`} style={{ backgroundColor: tag.color, color: readableColor(tag.color) }} data-testid={`edit-tag-${tag.id}`}>{tag.name}</button>)}</div></div>
-    <span className="text-xs font-semibold">Keep for</span><KeepSelector value={keepFor} onChange={setKeepFor} testPrefix="edit-keep" />
+     <span className="text-xs font-semibold">Keep for</span><KeepSelector value={keepFor} customValue={customShelfLife} onChange={(value, custom) => { setKeepFor(value); if (custom) setCustomShelfLife(custom); }} testPrefix="edit-keep" />
     <button type="button" onClick={submit} className="mt-5 w-full rounded-full bg-foreground py-3 text-sm font-semibold text-background" data-testid="button-save-edit">Save changes</button>
   </ModalFrame>;
 }
 
-function TagEditor({ tag, onClose, onSave }: { tag: Tag; onClose: () => void; onSave: (tag: Tag) => void }) {
+function TagEditor({ tag, moments: availableMoments, onClose, onSave }: { tag: Tag; moments: Moment[]; onClose: () => void; onSave: (tag: Tag) => void }) {
   const [name, setName] = useState(tag.name); const [color, setColor] = useState(tag.color);
-  const [keywords, setKeywords] = useState(tag.triggerKeywords.join(', ')); const [moments, setMoments] = useState<Moment[]>(tag.contextMoments);
-  function toggle(moment: Moment) { setMoments(previous => previous.includes(moment) ? previous.filter(value => value !== moment) : [...previous, moment]); }
+  const [keywords, setKeywords] = useState(tag.triggerKeywords.join(', ')); const [moments, setMoments] = useState<string[]>(tag.contextMoments.filter(value => availableMoments.some(entry => entry.id === value)));
+  function toggle(momentId: string) { setMoments(previous => previous.includes(momentId) ? previous.filter(value => value !== momentId) : [...previous, momentId]); }
   function submit() {
     const cleanName = name.trim(); if (!cleanName) return;
     onSave({ ...tag, name: cleanName, color, triggerKeywords: [...new Set(keywords.split(',').map(value => value.trim()).filter(Boolean))], contextMoments: moments });
   }
   return <ModalFrame title={tag.name ? 'Edit tag' : 'New tag'} eyebrow="Make a useful little label" onClose={onClose}>
     <label className="mb-4 block"><span className="mb-1.5 block text-xs font-semibold">Tag name</span><input value={name} onChange={event => setName(event.target.value)} autoFocus maxLength={30} placeholder="A name you'll remember" className="w-full rounded-xl border border-border bg-card px-3.5 py-3 text-sm outline-none focus:border-primary" data-testid="input-tag-name" /></label>
-    <div className="mb-4"><span className="mb-2 block text-xs font-semibold">Color</span><div className="flex flex-wrap items-center gap-2">
-      {COLORS.map(swatch => <button key={swatch} type="button" aria-label={`Choose ${swatch} tag color`} aria-pressed={color === swatch} onClick={() => setColor(swatch)} className={`h-8 w-8 rounded-full border border-border ${color === swatch ? 'ring-2 ring-primary ring-offset-2 ring-offset-background' : ''}`} style={{ backgroundColor: swatch }} data-testid={`swatch-${swatch.slice(1)}`} />)}
-      <label className="relative flex h-9 w-9 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-border bg-card" title="Choose any color"><input type="color" value={color} onChange={event => setColor(event.target.value)} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" aria-label="Custom tag color" data-testid="input-tag-color" /><span className="text-[10px] font-bold" style={{ color }}>Aa</span></label>
-      <span className="rounded-full px-3 py-1.5 text-[11px] font-semibold" style={{ backgroundColor: color, color: readableColor(color) }} data-testid="preview-tag-pill">{name || 'Preview tag'}</span>
-    </div></div>
-    <fieldset className="mb-4"><legend className="mb-2 text-xs font-semibold">Show up in these moments</legend><div className="grid grid-cols-2 gap-2">{MOMENTS.map(moment => <button key={moment} type="button" aria-pressed={moments.includes(moment)} onClick={() => toggle(moment)} className={`rounded-xl border px-2.5 py-2.5 text-left text-[11px] font-medium ${moments.includes(moment) ? 'border-primary/60 bg-accent/50 text-foreground' : 'border-border bg-card text-muted-foreground'}`} data-testid={`moment-toggle-${moment.toLowerCase().replaceAll(' ', '-')}`}>{moments.includes(moment) && <Check size={12} className="mr-1 inline" />}{momentLabel[moment]}</button>)}</div></fieldset>
+     <div className="mb-4"><span className="mb-2 block text-xs font-semibold">Color</span>
+       <CustomColorPicker color={color} onChange={setColor} />
+       <div className="mt-3 flex flex-wrap items-center gap-2">
+         {COLORS.map(swatch => <button key={swatch} type="button" aria-label={`Choose ${swatch} tag color`} aria-pressed={color.toUpperCase() === swatch} onClick={() => setColor(swatch)} className={`h-8 w-8 rounded-full border border-border ${color.toUpperCase() === swatch ? 'ring-2 ring-primary ring-offset-2 ring-offset-background' : ''}`} style={{ backgroundColor: swatch }} data-testid={`swatch-${swatch.slice(1)}`} />)}
+         <label className="ml-auto flex h-9 items-center gap-2 rounded-lg border border-border bg-card px-2.5"><span className="text-[10px] font-semibold uppercase text-muted-foreground">Hex</span><input value={color} onChange={event => { if (/^#[0-9a-fA-F]{0,6}$/.test(event.target.value)) setColor(event.target.value); }} onBlur={() => { if (!/^#[0-9a-f]{6}$/i.test(color)) setColor(tag.color); }} maxLength={7} className="w-[76px] bg-transparent font-mono text-xs uppercase outline-none" aria-label="Tag color hex code" data-testid="input-tag-color-hex" /></label>
+         <span className="rounded-full px-3 py-1.5 text-[11px] font-semibold" style={{ backgroundColor: color, color: readableColor(/^#[0-9a-f]{6}$/i.test(color) ? color : tag.color) }} data-testid="preview-tag-pill">{name || 'Preview tag'}</span>
+       </div>
+     </div>
+     <fieldset className="mb-4"><legend className="mb-2 text-xs font-semibold">Show up in these moments</legend><div className="grid grid-cols-2 gap-2">{[...availableMoments].sort((a, b) => a.order - b.order).map(entry => <button key={entry.id} type="button" aria-pressed={moments.includes(entry.id)} onClick={() => toggle(entry.id)} className={`rounded-xl border px-2.5 py-2.5 text-left text-[11px] font-medium ${moments.includes(entry.id) ? 'border-primary/60 bg-accent/50 text-foreground' : 'border-border bg-card text-muted-foreground'}`} data-testid={`moment-toggle-${entry.id}`}>{moments.includes(entry.id) && <Check size={12} className="mr-1 inline" />}{entry.name}</button>)}</div></fieldset>
     <label className="block"><span className="mb-1.5 block text-xs font-semibold">Trigger keywords</span><textarea value={keywords} onChange={event => setKeywords(event.target.value)} rows={3} placeholder="flowers, gift, birthday" className="w-full resize-none rounded-xl border border-border bg-card px-3.5 py-3 text-sm outline-none focus:border-primary" data-testid="input-tag-keywords" /><small className="mt-1 block text-[10px] text-muted-foreground">Comma-separated. Longer matches take priority.</small></label>
     <button type="button" onClick={submit} disabled={!name.trim()} className="mt-5 w-full rounded-full bg-foreground py-3 text-sm font-semibold text-background disabled:opacity-40" data-testid="button-save-tag">Save tag</button>
   </ModalFrame>;
 }
-function ConfirmDialog({ title, text, onCancel, onConfirm }: { title: string; text: string; onCancel: () => void; onConfirm: () => void }) {
-  return <ModalFrame title={title} onClose={onCancel}><p className="text-sm leading-6 text-muted-foreground">{text}</p><div className="mt-5 grid grid-cols-2 gap-2"><button type="button" onClick={onCancel} className="rounded-full border border-border py-2.5 text-xs font-semibold" data-testid="button-cancel-delete">Keep it</button><button type="button" onClick={onConfirm} className="rounded-full bg-destructive py-2.5 text-xs font-semibold text-destructive-foreground" data-testid="button-confirm-delete">Delete memory</button></div></ModalFrame>;
+function hexToHsl(hex: string) {
+  const raw = /^#[0-9a-f]{6}$/i.test(hex) ? hex.slice(1) : 'd99a78';
+  const r = parseInt(raw.slice(0, 2), 16) / 255, g = parseInt(raw.slice(2, 4), 16) / 255, b = parseInt(raw.slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b); let h = 0, s = 0; const l = (max + min) / 2;
+  if (max !== min) { const delta = max - min; s = l > .5 ? delta / (2 - max - min) : delta / (max + min); switch (max) { case r: h = (g - b) / delta + (g < b ? 6 : 0); break; case g: h = (b - r) / delta + 2; break; default: h = (r - g) / delta + 4; } h *= 60; }
+  return { h, s: s * 100, l: l * 100 };
+}
+function hslToHex(h: number, s: number, l: number) {
+  const a = s * Math.min(l, 100 - l) / 10000;
+  const f = (n: number) => { const k = (n + h / 30) % 12; const c = l / 100 - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); return Math.round(255 * c).toString(16).padStart(2, '0'); };
+  return `#${f(0)}${f(8)}${f(4)}`;
+}
+function CustomColorPicker({ color, onChange }: { color: string; onChange: (color: string) => void }) {
+  const initial = hexToHsl(color);
+  const [hue, setHue] = useState(initial.h); const [sl, setSl] = useState({ s: initial.s, l: initial.l });
+  const [lastColor, setLastColor] = useState(color);
+  useEffect(() => { if (lastColor !== color && /^#[0-9a-f]{6}$/i.test(color)) { const next = hexToHsl(color); setLastColor(color); setHue(next.h); setSl({ s: next.s, l: next.l }); } }, [color, lastColor]);
+  const pickerRef = useRef<HTMLDivElement>(null);
+  function pick(event: React.PointerEvent<HTMLDivElement>) {
+    const rect = event.currentTarget.getBoundingClientRect(); const s = Math.max(0, Math.min(100, (event.clientX - rect.left) / rect.width * 100)); const l = Math.max(0, Math.min(100, (1 - (event.clientY - rect.top) / rect.height) * 100));
+    setSl({ s, l }); onChange(hslToHex(hue, s, l));
+  }
+  return <div>
+    <div ref={pickerRef} className="sl-picker relative h-36 w-full overflow-hidden rounded-xl border border-border" style={{ backgroundColor: `hsl(${hue} 100% 50%)` }} onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); pick(event); }} onPointerMove={event => { if (event.buttons) pick(event); }} role="slider" aria-label="Saturation and lightness" aria-valuetext={`Saturation ${Math.round(sl.s)}%, lightness ${Math.round(sl.l)}%`} tabIndex={0} onKeyDown={event => { const ds = event.shiftKey ? 10 : 2; const next = { s: Math.max(0, Math.min(100, sl.s + (event.key === 'ArrowRight' ? ds : event.key === 'ArrowLeft' ? -ds : 0))), l: Math.max(0, Math.min(100, sl.l + (event.key === 'ArrowUp' ? ds : event.key === 'ArrowDown' ? -ds : 0))) }; if (event.key.startsWith('Arrow')) { event.preventDefault(); setSl(next); onChange(hslToHex(hue, next.s, next.l)); } }}>
+      <span className="pointer-events-none absolute h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_1px_5px_rgba(0,0,0,.45)]" style={{ left: `${sl.s}%`, top: `${100 - sl.l}%` }} />
+    </div>
+    <label className="mt-3 flex items-center gap-3"><span className="w-10 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Hue</span><input type="range" min="0" max="360" value={hue} onChange={event => { const next = Number(event.target.value); setHue(next); onChange(hslToHex(next, sl.s, sl.l)); }} className="h-8 min-w-0 flex-1 cursor-pointer accent-primary hue-track" aria-label="Hue" data-testid="input-tag-hue" /><span className="h-6 w-6 rounded-full border border-border" style={{ backgroundColor: `hsl(${hue} 100% 50%)` }} /></label>
+  </div>;
+}
+function ConfirmDialog({ title, text, confirmLabel = 'Delete memory', onCancel, onConfirm }: { title: string; text: string; confirmLabel?: string; onCancel: () => void; onConfirm: () => void }) {
+  return <ModalFrame title={title} onClose={onCancel}><p className="text-sm leading-6 text-muted-foreground">{text}</p><div className="mt-5 grid grid-cols-2 gap-2"><button type="button" onClick={onCancel} className="rounded-full border border-border py-2.5 text-xs font-semibold" data-testid="button-cancel-delete">Cancel</button><button type="button" onClick={onConfirm} className="rounded-full bg-destructive py-2.5 text-xs font-semibold text-destructive-foreground" data-testid="button-confirm-delete">{confirmLabel}</button></div></ModalFrame>;
 }
 function Router() { return <Switch><Route path="/" component={RecallApp} /><Route><RecallApp /></Route></Switch>; }
 export default function App() {
