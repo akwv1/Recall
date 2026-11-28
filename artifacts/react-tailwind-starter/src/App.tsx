@@ -1,3 +1,4 @@
+import { InstallBanner } from "./components/InstallBanner";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Route, Switch, Router as WouterRouter, useLocation } from 'wouter';
 import {
