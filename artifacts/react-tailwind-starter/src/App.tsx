@@ -171,19 +171,18 @@ function RecallApp() {
             />
             <span className="font-serif text-[22px] font-semibold tracking-[-.04em]">Recall</span>
           </button>
-          <div className="flex items-center gap-2.5">
-            <span className="hidden text-xs text-muted-foreground sm:block">{vault.profile.displayName}</span>
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setTutorialOpen(true)}
               aria-label="How Recall works"
-              className="flex h-10 w-10 items-center justify-center rounded-full border border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground transition"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground transition"
             >
               <HelpCircle size={17} />
             </button>
             <button type="button" onClick={() => setScreen('profile')} aria-label="Open profile" data-testid="button-profile"
-              className={`flex h-10 w-10 items-center justify-center rounded-full border border-border bg-secondary font-serif text-sm font-semibold hover:border-primary/40 ${screen === 'profile' ? 'ring-2 ring-primary/30' : ''}`}>
-              {(vault.profile.displayName.trim() || 'R').toUpperCase()}
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-secondary font-serif text-sm font-semibold hover:border-primary/40 ${screen === 'profile' ? 'ring-2 ring-primary/30' : ''}`}>
+              {(vault.profile.displayName.trim()[0] || 'R').toUpperCase()}
             </button>
           </div>
         </header>
