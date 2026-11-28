@@ -42,15 +42,15 @@ export const WEEKDAYS = [
 ];
 export const DEFAULT_MOMENTS: Moment[] = [
   { id: 'morning', name: 'Morning Briefing', days: [1, 2, 3, 4, 5], startTime: '05:00', endTime: '11:00', allDay: false, order: 0 },
-  { id: 'errands', name: 'Out & Running Errands', days: [1, 2, 3, 4, 5], startTime: '11:00', endTime: '19:00', allDay: false, order: 1 },
-  { id: 'free-time', name: 'Free 15 Mins', days: [1, 2, 3, 4, 5], startTime: '19:00', endTime: '05:00', allDay: false, order: 2 },
-  { id: 'weekend', name: 'Weekend', days: [0, 6], startTime: '00:00', endTime: '00:00', allDay: true, order: 3 },
+  { id: 'errands', name: 'Running Errands', days: [1, 2, 3, 4, 5], startTime: '11:00', endTime: '19:00', allDay: false, order: 1 },
+  { id: 'free-time', name: '15 Minute Freetime', days: [1, 2, 3, 4, 5], startTime: '19:00', endTime: '05:00', allDay: false, order: 2 },
+  { id: 'weekend', name: 'Weekend Plans', days: [0, 6], startTime: '00:00', endTime: '00:00', allDay: true, order: 3 },
 ];
 export const starterTags: Tag[] = [
   { id: 'errand', name: 'Errand', color: '#D99A78', triggerKeywords: ['buy', 'pick up', 'return', 'grocery', 'pharmacy'], contextMoments: ['errands'] },
   { id: 'gift', name: 'Gift idea', color: '#E7C66D', triggerKeywords: ['flowers', 'gift', 'birthday', 'present'], contextMoments: ['errands', 'weekend'] },
   { id: 'work', name: 'School or work', color: '#8FB7C8', triggerKeywords: ['work', 'school', 'meeting', 'project', 'class'], contextMoments: ['morning', 'free-time'] },
-  { id: 'watch', name: 'Watch / Read', color: '#B5A0CE', triggerKeywords: ['youtube.com', 'video', 'article', 'read', 'watch', 'podcast'], contextMoments: ['free-time', 'weekend'] },
+  { id: 'watch', name: 'Watch / Read', color: '#B5A0CE', triggerKeywords: ['youtube.com', 'video', 'article', 'read', 'watch', 'podcast', 'youtu.be'], contextMoments: ['free-time', 'weekend'] },
   { id: 'ask', name: 'Ask someone', color: '#A5C58F', triggerKeywords: ['ask', 'tell', 'remind', 'call', 'text'], contextMoments: ['morning', 'errands'] },
 ];
 export const defaults: Vault = {
