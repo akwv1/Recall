@@ -647,5 +647,12 @@ function ConfirmDialog({ title, text, confirmLabel = 'Delete memory', onCancel, 
 }
 function Router() { return <Switch><Route path="/" component={RecallApp} /><Route><RecallApp /></Route></Switch>; }
 export default function App() {
-  return <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}><Router /></WouterRouter>;
+  return (
+    <>
+      <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
+        <Router />
+      </WouterRouter>
+      <InstallBanner />
+    </>
+  );
 }
