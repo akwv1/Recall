@@ -161,32 +161,112 @@ function RecallApp() {
     [vault.items]
   );
 
-  async function quickSaveUrl(rawUrl: string) {
+
+165
+166
+167
+168
+169
+170
+171
+172
+173
+174
+175
+176
+177
+178
+179
+180
+181
+182
+183
+184
+185
+186
+187
+188
+189
+190
+191
+192
+193
+194
+195
+196
+197
+198
+199
+200
+201
+202
+203
+204
+205
+206
+207
+208
+209
+210
+211
+212
+213
+214
+215
+216
+217
+218
+219
+   async function quickSaveUrl(rawUrl: string) {
     const url = safeUrl(rawUrl);
     if (!url) return;
     let title = url;
     let thumbnailUrl: string | undefined;
-    let lookupTarget = url;
+
+    // Extract YouTube video ID from youtu.be, ://youtube.com, or ://youtube.com
+    let ytId: string | null = null;
     try {
       const parsed = new URL(url);
-      if (parsed.hostname === "youtu.be" && parsed.pathname.length > 1) {
-        const videoId = parsed.pathname.slice(1).split("/");
-        lookupTarget = `https://youtube.com{videoId}`;
+      if (parsed.hostname === "youtu.be") {
+        ytId = parsed.pathname.slice(1).split("/")[0] || null;
+      } else if (parsed.hostname.includes("youtube.com")) {
+        ytId =
+          parsed.searchParams.get("v") ||
+          (parsed.pathname.startsWith("/shorts/") ? parsed.pathname.split("/")[2] : null);
       }
     } catch {
-      // Keep original URL
+      // Ignore URL parse edge cases
     }
 
-    try {
-      const res = await fetch(`https://noembed.com{encodeURIComponent(lookupTarget)}`);
-      if (res.ok) {
-        const data = (await res.json()) as { title?: string; thumbnail_url?: string };
-        if (data.title) title = data.title;
-        if (data.thumbnail_url) thumbnailUrl = safeUrl(data.thumbnail_url);
+    if (ytId) {
+      const cleanYtUrl = `https://www.://youtube.com?v=${ytId}`;
+      thumbnailUrl = `https://ytimg.com{ytId}/hqdefault.jpg`;
+      try {
+        const res = await fetch(
+          `https://youtube.com{encodeURIComponent(cleanYtUrl)}&format=json`
+        );
+        if (res.ok) {
+          const data = (await res.json()) as { title?: string };
+          if (data.title) title = data.title;
+        }
+      } catch {
+        // Fallback to noembed below
       }
-    } catch {
-      // Keep URL fallback if metadata lookup fails
     }
+
+    if (title === url) {
+      try {
+        const res = await fetch(`https://noembed.com{encodeURIComponent(url)}`);
+        if (res.ok) {
+          const data = (await res.json()) as { title?: string; thumbnail_url?: string };
+          if (data.title) title = data.title;
+          if (!thumbnailUrl && data.thumbnail_url) thumbnailUrl = safeUrl(data.thumbnail_url);
+        }
+      } catch {
+        // Keep URL fallback
+      }
+    }
+
     const tagId = autoTag(`${title} ${url}`, vault.tags);
     const keepFor = vault.profile.defaultKeepFor;
     addItem({
@@ -238,7 +318,6 @@ function RecallApp() {
         </header>
         {screen === 'now' && <section className="animate-appear">
           <p className="text-[11px] font-semibold uppercase tracking-[.15em] text-primary">{dateLabel()}</p>
-          <ClipboardBanner existingUrls={existingUrls} onQuickSaveUrl={quickSaveUrl} />  
           <div className="mt-1 flex items-end justify-between">
             <div><h1 className="font-serif text-[38px] leading-tight tracking-[-.055em]">Right now</h1>
               <p className="mt-1 text-sm text-muted-foreground">A little help for this moment.</p></div>
@@ -459,8 +538,9 @@ function RecallApp() {
       {pendingDelete && <ConfirmDialog title="Delete this memory?" text="It will be removed from this device for good." onCancel={() => setPendingDelete(null)} onConfirm={() => deleteItem(pendingDelete)} />}
       {confirmAction && <ConfirmDialog title={confirmAction.title} text={confirmAction.text} confirmLabel={confirmAction.confirmLabel} onCancel={() => { setConfirmAction(null); if (importRef.current) importRef.current.value = ''; }} onConfirm={() => { const action = confirmAction.run; setConfirmAction(null); void action(); }} />}
       {toast && <div role="status" className="fixed bottom-24 left-1/2 z-[80] -translate-x-1/2 rounded-full bg-foreground px-4 py-2.5 text-xs font-medium text-background shadow-lg" data-testid="status-toast">{toast}</div>}
-   <TutorialModal open={tutorialOpen} onClose={() => setTutorialOpen(false)} />
-    </main>
+       <ClipboardBanner existingUrls={existingUrls} onQuickSaveUrl={quickSaveUrl} />
+       <TutorialModal open={tutorialOpen} onClose={() => setTutorialOpen(false)} />
+   </main>
   );
 }
 
