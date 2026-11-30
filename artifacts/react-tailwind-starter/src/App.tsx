@@ -1,3 +1,4 @@
+import { ClipboardBanner } from "./components/ClipboardBanner";
 import { MemoryCollage } from "./components/MemoryCollage";
 import { TutorialModal } from "./components/TutorialModal";
 import { InstallBanner } from "./components/InstallBanner";
@@ -154,7 +155,40 @@ function RecallApp() {
       updateVault({ ...vault, tags: vault.tags.filter(tag => tag.id !== tagId), items: vault.items.map(item => item.tagId === tagId ? { ...item, tagId: undefined } : item) }, 'Tag removed.');
       if (filterTag === tagId) setFilterTag('');
     } });
-  }
+  }  
+  const existingUrls = useMemo(
+    () => new Set(vault.items.map((item) => item.url).filter((u): u is string => Boolean(u))),
+    [vault.items]
+  );
+
+  async function quickSaveUrl(rawUrl: string) {
+    const url = safeUrl(rawUrl);
+    if (!url) return;
+    let title = url;
+    let thumbnailUrl: string | undefined;
+    try {
+      const res = await fetch(`https://noembed.com{encodeURIComponent(url)}`);
+      if (res.ok) {
+        const data = (await res.json()) as { title?: string; thumbnail_url?: string };
+        if (data.title) title = data.title;
+        if (data.thumbnail_url) thumbnailUrl = safeUrl(data.thumbnail_url);
+      }
+    } catch {
+      // Keep URL fallback if metadata lookup fails
+    }
+    const tagId = autoTag(`${title} ${url}`, vault.tags);
+    const keepFor = vault.profile.defaultKeepFor;
+    addItem({
+      kind: "link",
+      title,
+      url,
+      thumbnailUrl,
+      tagId,
+      keepFor,
+      customShelfLife: keepFor === "custom" ? vault.profile.defaultCustomShelfLife : undefined,
+      expiresAt: expiryFor(keepFor, vault.profile.defaultCustomShelfLife),
+    });
+  }  
   function surpriseMe() {
     if (!activeItems.length) { notify('Save a memory first and it can surprise you later.'); return; }
     setSurprise(activeItems[Math.floor(Math.random() * activeItems.length)]);
@@ -193,6 +227,7 @@ function RecallApp() {
         </header>
         {screen === 'now' && <section className="animate-appear">
           <p className="text-[11px] font-semibold uppercase tracking-[.15em] text-primary">{dateLabel()}</p>
+          <ClipboardBanner existingUrls={existingUrls} onQuickSaveUrl={quickSaveUrl} />  
           <div className="mt-1 flex items-end justify-between">
             <div><h1 className="font-serif text-[38px] leading-tight tracking-[-.055em]">Right now</h1>
               <p className="mt-1 text-sm text-muted-foreground">A little help for this moment.</p></div>
