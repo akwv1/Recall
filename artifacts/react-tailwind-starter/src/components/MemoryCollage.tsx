@@ -32,6 +32,20 @@ function pickRandomFour(pool: SavedItem[], previousIds: string[], pinNewest: boo
   return best;
 }
 
+function timeCapsuleLabel(createdAt: string): string | null {
+  const days = Math.floor((Date.now() - new Date(createdAt).getTime()) / 86400000);
+  if (days >= 365) {
+    const years = Math.floor(days / 365);
+    return `${years}y ago`;
+  }
+  if (days >= 30) {
+    const months = Math.floor(days / 30);
+    return `${months}mo ago`;
+  }
+  if (days >= 7) return `${days}d ago`;
+  return null;
+}
+
 export function MemoryCollage({ items, tags, onSelect }: MemoryCollageProps) {
   const [selectedTagId, setSelectedTagId] = useState<string>("all");
   const [displayedIds, setDisplayedIds] = useState<string[]>([]);
@@ -122,6 +136,21 @@ export function MemoryCollage({ items, tags, onSelect }: MemoryCollageProps) {
           {visibleItems.map((item) => {
             const media = item.photoDataUrl || item.thumbnailUrl;
             const tag = tags.find((t) => t.id === item.tagId);
+               <div className="flex flex-wrap items-center gap-1">
+                 {tag && (
+                   <span
+                     style={{ backgroundColor: tag.color, color: readableColor(tag.color) }}
+                     className="inline-block rounded-full px-2 py-0.5 text-[9px] font-semibold"
+                   >
+                     {tag.name}
+                   </span>
+                 )}
+                 {capsule && (
+                   <span className="inline-block rounded-full bg-black/55 px-2 py-0.5 text-[9px] font-semibold text-white backdrop-blur-xs">
+                     🕰️ {capsule}
+                   </span>
+                 )}
+               </div>
             return (
               <button
                 key={item.id}
