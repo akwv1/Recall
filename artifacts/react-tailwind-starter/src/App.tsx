@@ -7,11 +7,11 @@ import { Route, Switch, Router as WouterRouter, useLocation } from 'wouter';
 import {
   Archive, ArrowLeft, ArrowUpRight, CalendarDays, Check, ChevronDown, Clock3, ExternalLink,
   FileDown, FileUp, Filter, ImagePlus, Link2, Moon, Pencil, Plus, Search, Shuffle, Sun,
-  Tag as TagIcon, Trash2, X, BookOpen, Inbox, Sparkles, RotateCcw, ChevronUp, Clock, HelpCircle,
+  Tag as TagIcon, Trash2, X, BookOpen, Inbox, Sparkles, RotateCcw, ChevronUp, Clock, HelpCircle, CheckSquare, Square,
 } from 'lucide-react';
 import {
   archiveExpired, autoTag, COLORS, compressImage, expiryFor, KeepFor, momentNow, parseBackup,
-  Moment, CustomShelfLife, persistVault, Profile, readVault, readableColor, safeUrl, SavedItem, Tag, Theme, Vault, ACCENT_THEMES, WEEKDAYS, shelfLifeLabel,
+  Moment, CustomShelfLife, persistVault, Profile, readVault, readableColor, safeUrl, SavedItem, ChecklistItem, Tag, Theme, Vault, ACCENT_THEMES, WEEKDAYS, shelfLifeLabel,
 } from '@/lib/recall';
 
 type Screen = 'now' | 'saved' | 'profile' | 'tags' | 'moments';
@@ -116,6 +116,22 @@ function RecallApp() {
   function saveEdit(item: SavedItem) {
     updateVault({ ...vault, items: vault.items.map(current => current.id === item.id ? item : current) }, 'Changes saved.');
     setEditItem(null);
+  }
+  
+  function toggleChecklistRow(itemId: string, rowId: string) {
+    updateVault({
+      ...vault,
+      items: vault.items.map((current) =>
+        current.id === itemId && current.checklist
+          ? {
+              ...current,
+              checklist: current.checklist.map((row) =>
+                row.id === rowId ? { ...row, done: !row.done } : row
+              ),
+            }
+          : current
+      ),
+    });
   }
   function updateProfile(patch: Partial<Profile>) {
     updateVault({ ...vault, profile: { ...vault.profile, ...patch } });
@@ -245,7 +261,7 @@ function RecallApp() {
             <button type="button" onClick={() => { setScreen('saved'); setArchivedView(false); }} className="text-xs font-semibold text-primary hover:underline" data-testid="link-all-saved">Browse all</button>
           </div>
           {nowItems.length ? <div className="space-y-3">{nowItems.map(item => <MemoryCard key={item.id} item={item} tags={vault.tags}
-            onDone={() => archiveItem(item)} onEdit={() => setEditItem(item)} onPreview={setPreview} />)}</div> : <EmptyState icon={<Inbox size={21} />} title="Nothing asking for you here." text="Save a note, link, or photo. It will find its way back when the moment fits." action={() => setCaptureOpen(true)} />}
+            onDone={() => archiveItem(item)} onEdit={() => setEditItem(item)} onPreview={setPreview} onToggleChecklist={(rowId) => toggleChecklistRow(item.id, rowId)} />)}</div> : <EmptyState icon={<Inbox size={21} />} title="Nothing asking for you here." text="Save a note, link, or photo. It will find its way back when the moment fits." action={() => setCaptureOpen(true)} />}
         </section>}
         {screen === 'saved' && <section className="animate-appear">
           <p className="text-[11px] font-semibold uppercase tracking-[.15em] text-primary">Your personal vault</p>
@@ -266,7 +282,8 @@ function RecallApp() {
           </div>
           <div className="mt-3">
             {filteredItems.length ? <div className="space-y-3">{filteredItems.map(item => <MemoryCard key={item.id} item={item} tags={vault.tags} archived={archivedView}
-              onDone={() => archiveItem(item)} onEdit={() => setEditItem(item)} onPreview={setPreview} onRestore={() => restoreItem(item)} onDelete={() => setPendingDelete(item.id)} />)}</div>
+              onDone={() => archiveItem(item)} onEdit={() => setEditItem(item)} onPreview={setPreview} onRestore={() => restoreItem(item)} onDelete={() => setPendingDelete(item.id)}
+              onToggleChecklist={(rowId) => toggleChecklistRow(item.id, rowId)} />)}</div>
               : <EmptyState icon={archivedView ? <Archive size={21} /> : <BookOpen size={21} />} title={archivedView ? 'Your archive is quiet.' : query || filterTag ? 'No matches found.' : 'Your shelf is waiting.'}
                 text={archivedView ? 'Finished and expired memories rest here. Restore any you want back.' : 'Keep the useful things. Recall will bring them back at the right time.'} action={archivedView ? undefined : () => setCaptureOpen(true)} />}
           </div>
@@ -515,9 +532,10 @@ function TagPill({ tag }: { tag?: Tag }) {
   if (!tag) return <span className="inline-flex items-center rounded-full bg-secondary px-2.5 py-1 text-[10px] font-semibold text-muted-foreground">Untagged</span>;
   return <span className="inline-flex items-center rounded-full px-2.5 py-1 text-[10px] font-semibold" style={{ backgroundColor: tag.color, color: readableColor(tag.color) }} data-testid={`tag-pill-${tag.id}`}>{tag.name}</span>;
 }
-function MemoryCard({ item, tags, archived = false, onDone, onEdit, onPreview, onRestore, onDelete }: {
+function MemoryCard({ item, tags, archived = false, onDone, onEdit, onPreview, onRestore, onDelete, onToggleChecklist }: {
   item: SavedItem; tags: Tag[]; archived?: boolean; onDone: () => void; onEdit: () => void;
   onPreview: (url: string) => void; onRestore?: () => void; onDelete?: () => void;
+  onToggleChecklist?: (rowId: string) => void;
 }) {
   const tag = tags.find(entry => entry.id === item.tagId);
   const domain = item.url ? (() => { try { return new URL(item.url).hostname.replace(/^www\./, ''); } catch { return item.url; } })() : '';
@@ -534,6 +552,29 @@ function MemoryCard({ item, tags, archived = false, onDone, onEdit, onPreview, o
           <h3 className="break-words text-[15px] font-semibold leading-5" data-testid={`text-title-${item.id}`}>{item.title || 'Untitled memory'}</h3>
           {item.kind === 'link' && domain && <p className="mt-1 truncate text-[11px] text-muted-foreground">{domain}</p>}
           {item.text && <p className="mt-2 whitespace-pre-wrap break-words text-[13px] leading-5 text-muted-foreground">{item.text}</p>}
+          {item.checklist && item.checklist.length > 0 && (
+            <ul className="mt-2.5 space-y-1.5">
+              {item.checklist.map((row) => (
+                <li key={row.id}>
+                  <button
+                    type="button"
+                    disabled={archived || !onToggleChecklist}
+                    onClick={() => onToggleChecklist?.(row.id)}
+                    className="flex w-full items-start gap-2 text-left text-[13px] leading-5 transition hover:opacity-80 disabled:cursor-default"
+                  >
+                    {row.done ? (
+                      <CheckSquare size={15} className="mt-0.5 shrink-0 text-primary" />
+                    ) : (
+                      <Square size={15} className="mt-0.5 shrink-0 text-muted-foreground" />
+                    )}
+                    <span className={row.done ? "line-through text-muted-foreground" : "text-foreground"}>
+                      {row.text}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
         <button type="button" onClick={onEdit} aria-label={`Edit ${item.title}`} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground" data-testid={`button-edit-${item.id}`}><Pencil size={15} /></button>
       </div>
@@ -623,9 +664,71 @@ async function fetchLinkPreview(url: string): Promise<LinkPreview> {
     warning: noembedSucceeded || isYoutube ? undefined : 'Could not fetch a page preview. You can still save this link.',
   };
 }
+function ChecklistEditor({
+  items,
+  onChange,
+}: {
+  items: ChecklistItem[];
+  onChange: (next: ChecklistItem[]) => void;
+}) {
+  const [draft, setDraft] = useState("");
+  const addRow = () => {
+    const clean = draft.trim();
+    if (!clean) return;
+    onChange([...items, { id: id(), text: clean.slice(0, 140), done: false }]);
+    setDraft("");
+  };
+  return (
+    <div className="mt-3">
+      <span className="mb-1.5 block text-xs font-semibold">Mini checklist (optional)</span>
+      {items.length > 0 && (
+        <ul className="mb-2 space-y-1.5">
+          {items.map((row) => (
+            <li
+              key={row.id}
+              className="flex items-center justify-between gap-2 rounded-xl border border-border bg-secondary/50 px-3 py-1.5 text-xs"
+            >
+              <span className="truncate">{row.text}</span>
+              <button
+                type="button"
+                onClick={() => onChange(items.filter((r) => r.id !== row.id))}
+                aria-label="Remove checklist item"
+                className="text-muted-foreground hover:text-destructive"
+              >
+                <X size={13} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex gap-2">
+        <input
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              addRow();
+            }
+          }}
+          placeholder="Add a step or item…"
+          className="min-w-0 flex-1 rounded-xl border border-border bg-card px-3 py-2 text-xs outline-none focus:border-primary"
+        />
+        <button
+          type="button"
+          onClick={addRow}
+          className="rounded-xl border border-border bg-secondary px-3 py-2 text-xs font-semibold hover:border-primary/40"
+        >
+          Add
+        </button>
+      </div>
+    </div>
+  );
+}
 function CaptureModal({ tags, defaultKeepFor, defaultCustomShelfLife, onClose, onSave, notify }: { tags: Tag[]; defaultKeepFor: KeepFor; defaultCustomShelfLife?: CustomShelfLife; onClose: () => void; onSave: (item: Omit<SavedItem, 'id' | 'createdAt'>) => void; notify: (message: string) => void }) {
   const [mode, setMode] = useState<Mode>('note');
   const [text, setText] = useState('');
+    const [checklist, setChecklist] = useState<ChecklistItem[]>([]);
   const [url, setUrl] = useState('');
   const [title, setTitle] = useState('');
   const [photo, setPhoto] = useState('');
@@ -668,18 +771,21 @@ function CaptureModal({ tags, defaultKeepFor, defaultCustomShelfLife, onClose, o
   async function submit() {
     if (keepFor === 'custom' && customShelfLife.mode === 'date' && !customShelfLife.date) { notify('Choose an expiry date.'); return; }
     const expiresAt = expiryFor(keepFor, customShelfLife);
+    const savedChecklist = checklist.length ? checklist : undefined;
     if (mode === 'note') {
-      const body = text.trim(); if (!body) { notify('Write a little something first.'); return; }
-       onSave({ kind: 'note', title: title.trim() || body.split('\n')[0].slice(0, 70), text: body, tagId: selectedTag, keepFor, customShelfLife: keepFor === 'custom' ? customShelfLife : undefined, expiresAt });
+      const body = text.trim();
+      if (!body && !savedChecklist) { notify('Write a little something first.'); return; }
+      const fallbackTitle = body ? body.split('\n').at(0)!.slice(0, 70) : savedChecklist!.at(0)!.text.slice(0, 70);
+      onSave({ kind: 'note', title: title.trim() || fallbackTitle, text: body || undefined, checklist: savedChecklist, tagId: selectedTag, keepFor, customShelfLife: keepFor === 'custom' ? customShelfLife : undefined, expiresAt });
     } else if (mode === 'link') {
       const valid = safeUrl(url); if (!valid) { setLinkError('Add a valid http or https link.'); return; }
       setLoadingLink(true);
       const metadata = await lookupLink(valid);
       const hostname = new URL(valid).hostname.replace(/^www\./, '');
-       onSave({ kind: 'link', title: title.trim() || metadata.title || hostname, url: valid, thumbnailUrl: metadata.thumbnailUrl || linkThumbnail || undefined, text: text.trim() || undefined, tagId: selectedTag, keepFor, customShelfLife: keepFor === 'custom' ? customShelfLife : undefined, expiresAt });
+      onSave({ kind: 'link', title: title.trim() || metadata.title || hostname, url: valid, thumbnailUrl: metadata.thumbnailUrl || linkThumbnail || undefined, text: text.trim() || undefined, checklist: savedChecklist, tagId: selectedTag, keepFor, customShelfLife: keepFor === 'custom' ? customShelfLife : undefined, expiresAt });
     } else {
       if (!photo) { notify('Choose a photo to save.'); return; }
-       onSave({ kind: 'photo', title: title.trim() || text.trim() || 'A photo to remember', text: text.trim() || undefined, photoDataUrl: photo, tagId: selectedTag, keepFor, customShelfLife: keepFor === 'custom' ? customShelfLife : undefined, expiresAt });
+      onSave({ kind: 'photo', title: title.trim() || text.trim() || 'A photo to remember', text: text.trim() || undefined, checklist: savedChecklist, photoDataUrl: photo, tagId: selectedTag, keepFor, customShelfLife: keepFor === 'custom' ? customShelfLife : undefined, expiresAt });
     }
   }
   return <ModalFrame title="Save a memory" eyebrow="Capture in a moment" onClose={onClose}>
@@ -695,6 +801,7 @@ function CaptureModal({ tags, defaultKeepFor, defaultCustomShelfLife, onClose, o
     </div>}
     {mode !== 'note' && <label className="mb-3 block"><span className="mb-1.5 block text-xs font-semibold">{mode === 'link' ? 'Give it a name' : 'Caption (optional)'}</span><input value={title} onChange={event => setTitle(event.target.value)} placeholder={mode === 'link' ? 'Page title' : 'What should future you know?'} className="w-full rounded-xl border border-border bg-card px-3.5 py-3 text-sm outline-none focus:border-primary" data-testid="input-capture-title" /></label>}
     <label className="block"><span className="mb-1.5 block text-xs font-semibold">{mode === 'note' ? 'Your note' : mode === 'link' ? 'A note (optional)' : 'Extra detail (optional)'}</span><textarea value={text} onChange={event => setText(event.target.value)} rows={mode === 'note' ? 4 : 2} placeholder={mode === 'note' ? 'Type it before you forget…' : 'Add a little context…'} className="w-full resize-none rounded-xl border border-border bg-card px-3.5 py-3 text-sm leading-5 outline-none focus:border-primary" data-testid="input-capture-text" /></label>
+    <ChecklistEditor items={checklist} onChange={setChecklist} />
     <div className="mt-4">
       <div className="mb-2 flex items-center justify-between"><span className="text-xs font-semibold">Tag</span>{matchedTag && !manualTag && <span className="rounded-full bg-secondary px-2 py-1 text-[10px] font-medium text-primary" data-testid="badge-auto-tagged">Auto-tagged</span>}</div>
       <div className="flex flex-wrap gap-2"><button type="button" onClick={() => { setManualTag(true); setTagId(undefined); }} className={`rounded-full border px-3 py-1.5 text-[11px] font-semibold ${!selectedTag ? 'border-foreground bg-foreground text-background' : 'border-border bg-card text-muted-foreground'}`} data-testid="button-tag-none">No tag</button>
@@ -706,16 +813,31 @@ function CaptureModal({ tags, defaultKeepFor, defaultCustomShelfLife, onClose, o
 }
 
 function EditModal({ item, tags, onClose, onSave }: { item: SavedItem; tags: Tag[]; onClose: () => void; onSave: (item: SavedItem) => void }) {
-  const [title, setTitle] = useState(item.title); const [text, setText] = useState(item.text || '');
-  const [tagId, setTagId] = useState(item.tagId || ''); const [keepFor, setKeepFor] = useState(item.keepFor);
+  const [title, setTitle] = useState(item.title);
+  const [text, setText] = useState(item.text || '');
+  const [checklist, setChecklist] = useState<ChecklistItem[]>(item.checklist || []);
+  const [tagId, setTagId] = useState(item.tagId || '');
+  const [keepFor, setKeepFor] = useState(item.keepFor);
   const [customShelfLife, setCustomShelfLife] = useState<CustomShelfLife>(item.customShelfLife || { mode: 'duration', amount: 3, unit: 'days' });
-  function submit() { onSave({ ...item, title: title.trim() || 'Untitled memory', text: text.trim() || undefined, tagId: tagId || undefined, keepFor, customShelfLife: keepFor === 'custom' ? customShelfLife : undefined, expiresAt: item.archivedAt ? item.expiresAt : expiryFor(keepFor, customShelfLife) }); }
+  function submit() {
+    onSave({
+      ...item,
+      title: title.trim() || 'Untitled memory',
+      text: text.trim() || undefined,
+      checklist: checklist.length ? checklist : undefined,
+      tagId: tagId || undefined,
+      keepFor,
+      customShelfLife: keepFor === 'custom' ? customShelfLife : undefined,
+      expiresAt: item.archivedAt ? item.expiresAt : expiryFor(keepFor, customShelfLife),
+    });
+  }
   return <ModalFrame title="Edit memory" eyebrow="Make it yours" onClose={onClose}>
     <label className="mb-3 block"><span className="mb-1.5 block text-xs font-semibold">Title</span><input value={title} onChange={event => setTitle(event.target.value)} className="w-full rounded-xl border border-border bg-card px-3.5 py-3 text-sm outline-none focus:border-primary" data-testid="input-edit-title" /></label>
     <label className="mb-3 block"><span className="mb-1.5 block text-xs font-semibold">{item.kind === 'photo' ? 'Caption' : item.kind === 'link' ? 'Note' : 'Note text'}</span><textarea value={text} onChange={event => setText(event.target.value)} rows={3} className="w-full resize-none rounded-xl border border-border bg-card px-3.5 py-3 text-sm outline-none focus:border-primary" data-testid="input-edit-text" /></label>
-    {item.url && <div className="mb-3 rounded-xl bg-secondary px-3 py-2 text-xs text-muted-foreground"><ExternalLink size={13} className="mr-1 inline" />{item.url}</div>}
-    <div className="mb-4"><span className="text-xs font-semibold">Tag</span><div className="mt-2 flex flex-wrap gap-2"><button type="button" onClick={() => setTagId('')} className={`rounded-full border px-3 py-1.5 text-[11px] font-semibold ${!tagId ? 'border-foreground bg-foreground text-background' : 'border-border text-muted-foreground'}`} data-testid="edit-tag-none">No tag</button>{tags.map(tag => <button key={tag.id} type="button" onClick={() => setTagId(tag.id)} className={`rounded-full px-3 py-1.5 text-[11px] font-semibold ${tagId === tag.id ? 'ring-2 ring-primary/60' : ''}`} style={{ backgroundColor: tag.color, color: readableColor(tag.color) }} data-testid={`edit-tag-${tag.id}`}>{tag.name}</button>)}</div></div>
-     <span className="text-xs font-semibold">Keep for</span><KeepSelector value={keepFor} customValue={customShelfLife} onChange={(value, custom) => { setKeepFor(value); if (custom) setCustomShelfLife(custom); }} testPrefix="edit-keep" />
+    <ChecklistEditor items={checklist} onChange={setChecklist} />
+    {item.url && <div className="mb-3 mt-3 rounded-xl bg-secondary px-3 py-2 text-xs text-muted-foreground"><ExternalLink size={13} className="mr-1 inline" />{item.url}</div>}
+    <div className="mb-4 mt-4"><span className="text-xs font-semibold">Tag</span><div className="mt-2 flex flex-wrap gap-2"><button type="button" onClick={() => setTagId('')} className={`rounded-full border px-3 py-1.5 text-[11px] font-semibold ${!tagId ? 'border-foreground bg-foreground text-background' : 'border-border text-muted-foreground'}`} data-testid="edit-tag-none">No tag</button>{tags.map(tag => <button key={tag.id} type="button" onClick={() => setTagId(tag.id)} className={`rounded-full px-3 py-1.5 text-[11px] font-semibold ${tagId === tag.id ? 'ring-2 ring-primary/60' : ''}`} style={{ backgroundColor: tag.color, color: readableColor(tag.color) }} data-testid={`edit-tag-${tag.id}`}>{tag.name}</button>)}</div></div>
+    <span className="text-xs font-semibold">Keep for</span><KeepSelector value={keepFor} customValue={customShelfLife} onChange={(value, custom) => { setKeepFor(value); if (custom) setCustomShelfLife(custom); }} testPrefix="edit-keep" />
     <button type="button" onClick={submit} className="mt-5 w-full rounded-full bg-foreground py-3 text-sm font-semibold text-background" data-testid="button-save-edit">Save changes</button>
   </ModalFrame>;
 }
