@@ -239,18 +239,19 @@ function RecallApp() {
     if (updateVault({ ...vault, items: [nextItem, ...vault.items] }, 'Saved to your vault.')) setCaptureOpen(false);
   }
   async function openCaptureWithClipboardCheck() {
-     setClipboardLink(null);
+    setClipboardLink(null);
     setCaptureOpen(true);
     try {
       if (navigator.clipboard?.readText) {
         const raw = (await navigator.clipboard.readText()).trim();
         const valid = safeUrl(raw);
         if (valid && !existingUrls.has(valid)) {
-          setClipboardLink(valid);
-        }  
+          setCaptureOpen(false);
+          void quickSaveUrl(valid);
+        }
       }
     } catch {
-      // Clipboard empty or paste dismissed—normal capture modal stays open
+      // User didn't tap Paste or clipboard has no link—empty capture modal stays open
     }
   }
   function archiveItem(item: SavedItem, reason = 'done') {
