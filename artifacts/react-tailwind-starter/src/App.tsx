@@ -695,7 +695,7 @@ function RecallApp() {
         />
       )}
       {editItem && <EditModal item={editItem} tags={vault.tags} onClose={() => setEditItem(null)} onSave={saveEdit} />}
-      {tagDraft && <TagEditor tag={tagDraft} moments={vault.moments} customColors={vault.profile.customColors || []} onSaveCustomColors={(customColors) => updateProfile({ customColors })} onClose={() => setTagDraft(null)} onSave={saveTag} />}
+      {tagDraft && <TagEditor tag={tagDraft} moments={vault.moments} customColors={vault.profile.customColors ?? COLORS} onSaveCustomColors={(customColors) => updateProfile({ customColors })} onClose={() => setTagDraft(null)} onSave={saveTag} />}
       {surprise && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-5" role="dialog" aria-modal="true" aria-label="Surprise memory">
         <div className="w-full max-w-sm rounded-[26px] border border-border bg-card p-5 shadow-xl animate-appear"><div className="mb-4 flex items-center justify-between"><span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-primary"><Shuffle size={14} /> A little nudge</span><CloseButton onClick={() => setSurprise(null)} /></div>
           <MemoryCard item={surprise} tags={vault.tags} onDone={() => { archiveItem(surprise); setSurprise(null); }} onEdit={() => { setEditItem(surprise); setSurprise(null); }} onPreview={setPreview} />
@@ -1125,41 +1125,48 @@ function TagEditor({ tag, moments: availableMoments, customColors = [], onSaveCu
     <label className="mb-4 block"><span className="mb-1.5 block text-xs font-semibold">Tag name</span><input value={name} onChange={event => setName(event.target.value)} autoFocus maxLength={30} placeholder="A name you'll remember" className="w-full rounded-xl border border-border bg-card px-3.5 py-3 text-sm outline-none focus:border-primary" data-testid="input-tag-name" /></label>
      <div className="mb-4"><span className="mb-2 block text-xs font-semibold">Color</span>
        <CustomColorPicker color={color} onChange={setColor} />
-       <div className="mt-3 flex flex-wrap items-center gap-2">
-         {COLORS.map(swatch => <button key={swatch} type="button" aria-label={`Choose ${swatch} tag color`} aria-pressed={color.toUpperCase() === swatch} onClick={() => setColor(swatch)} className={`h-8 w-8 rounded-full border border-border ${color.toUpperCase() === swatch ? 'ring-2 ring-primary ring-offset-2 ring-offset-background' : ''}`} style={{ backgroundColor: swatch }} data-testid={`swatch-${swatch.slice(1)}`} />)}
-             {customColors.map(swatch => (
-      <div key={swatch} className="relative">
-        <button
-          type="button"
-          aria-label={`Choose custom ${swatch}`}
-          onClick={() => setColor(swatch)}
-          className={`h-8 w-8 rounded-full border border-border ${color.toUpperCase() === swatch.toUpperCase() ? 'ring-2 ring-primary ring-offset-2 ring-offset-background' : ''}`}
-          style={{ backgroundColor: swatch }}
-        />
-        <button
-          type="button"
-          aria-label={`Remove ${swatch}`}
-          onClick={() => onSaveCustomColors?.(customColors.filter(c => c.toUpperCase() !== swatch.toUpperCase()))}
-          className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-foreground text-[9px] font-bold text-background shadow"
-        >
-          ×
-        </button>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {customColors.map(swatch => (
+          <div key={swatch} className="relative">
+            <button
+              type="button"
+              aria-label={`Choose ${swatch}`}
+              aria-pressed={color.toUpperCase() === swatch.toUpperCase()}
+              onClick={() => setColor(swatch)}
+              className={`h-8 w-8 rounded-full border border-border ${color.toUpperCase() === swatch.toUpperCase() ? 'ring-2 ring-primary ring-offset-2 ring-offset-background' : ''}`}
+              style={{ backgroundColor: swatch }}
+            />
+            <button
+              type="button"
+              aria-label={`Remove ${swatch}`}
+              onClick={() => onSaveCustomColors?.(customColors.filter(c => c.toUpperCase() !== swatch.toUpperCase()))}
+              className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-foreground text-[9px] font-bold text-background shadow"
+            >
+              ×
+            </button>
+          </div>
+        ))}
+        {/^#[0-9a-f]{6}$/i.test(color) && !customColors.some(c => c.toUpperCase() === color.toUpperCase()) && (
+          <button
+            type="button"
+            onClick={() => onSaveCustomColors?.([...customColors, color.toUpperCase()])}
+            className="flex h-8 items-center gap-1 rounded-full border border-dashed border-primary/60 bg-secondary px-2.5 text-[11px] font-semibold text-primary hover:bg-accent/50"
+          >
+            + Save
+          </button>
+        )}
+        {customColors.length !== COLORS.length || customColors.some((c, i) => c.toUpperCase() !== COLORS[i]?.toUpperCase()) ? (
+          <button
+            type="button"
+            onClick={() => onSaveCustomColors?.([...COLORS])}
+            className="px-1.5 text-[10px] font-semibold text-muted-foreground hover:text-foreground"
+          >
+            Reset
+          </button>
+        ) : null}
+        <label className="ml-auto flex h-9 items-center gap-2 rounded-lg border border-border bg-card px-2.5"><span className="text-[10px] font-semibold uppercase text-muted-foreground">Hex</span><input value={color} onChange={event => { if (/^#[0-9a-fA-F]{0,6}$/.test(event.target.value)) setColor(event.target.value); }} onBlur={() => { if (!/^#[0-9a-f]{6}$/i.test(color)) setColor(tag.color); }} maxLength={7} className="w-[76px] bg-transparent font-mono text-xs uppercase outline-none" aria-label="Tag color hex code" data-testid="input-tag-color-hex" /></label>
+        <span className="rounded-full px-3 py-1.5 text-[11px] font-semibold" style={{ backgroundColor: color, color: readableColor(/^#[0-9a-f]{6}$/i.test(color) ? color : tag.color) }} data-testid="preview-tag-pill">{name || 'Preview tag'}</span>
       </div>
-    ))}
-    {/^#[0-9a-f]{6}$/i.test(color) &&
-      !COLORS.some(c => c.toUpperCase() === color.toUpperCase()) &&
-      !customColors.some(c => c.toUpperCase() === color.toUpperCase()) && (
-        <button
-          type="button"
-          onClick={() => onSaveCustomColors?.([...customColors, color.toUpperCase()])}
-          className="flex h-8 items-center gap-1 rounded-full border border-dashed border-primary/60 bg-secondary px-2.5 text-[11px] font-semibold text-primary hover:bg-accent/50"
-        >
-          + Save
-        </button>
-      )}
-         <label className="ml-auto flex h-9 items-center gap-2 rounded-lg border border-border bg-card px-2.5"><span className="text-[10px] font-semibold uppercase text-muted-foreground">Hex</span><input value={color} onChange={event => { if (/^#[0-9a-fA-F]{0,6}$/.test(event.target.value)) setColor(event.target.value); }} onBlur={() => { if (!/^#[0-9a-f]{6}$/i.test(color)) setColor(tag.color); }} maxLength={7} className="w-[76px] bg-transparent font-mono text-xs uppercase outline-none" aria-label="Tag color hex code" data-testid="input-tag-color-hex" /></label>
-         <span className="rounded-full px-3 py-1.5 text-[11px] font-semibold" style={{ backgroundColor: color, color: readableColor(/^#[0-9a-f]{6}$/i.test(color) ? color : tag.color) }} data-testid="preview-tag-pill">{name || 'Preview tag'}</span>
-       </div>
      </div>
      <fieldset className="mb-4"><legend className="mb-2 text-xs font-semibold">Show up in these moments</legend><div className="grid grid-cols-2 gap-2">{[...availableMoments].sort((a, b) => a.order - b.order).map(entry => <button key={entry.id} type="button" aria-pressed={moments.includes(entry.id)} onClick={() => toggle(entry.id)} className={`rounded-xl border px-2.5 py-2.5 text-left text-[11px] font-medium ${moments.includes(entry.id) ? 'border-primary/60 bg-accent/50 text-foreground' : 'border-border bg-card text-muted-foreground'}`} data-testid={`moment-toggle-${entry.id}`}>{moments.includes(entry.id) && <Check size={12} className="mr-1 inline" />}{entry.name}</button>)}</div></fieldset>
     <label className="block"><span className="mb-1.5 block text-xs font-semibold">Trigger keywords</span><textarea value={keywords} onChange={event => setKeywords(event.target.value)} rows={2} placeholder="flowers, gift, birthday" className="w-full resize-none rounded-xl border border-border bg-card px-3.5 py-3 text-sm outline-none focus:border-primary" data-testid="input-tag-keywords" /><small className="mt-1 block text-[10px] text-muted-foreground">Comma-separated. Longer matches take priority.</small></label>
