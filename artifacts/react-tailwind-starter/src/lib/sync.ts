@@ -58,20 +58,23 @@ export async function pushPersonalVault(
 
 export async function pullPersonalVault(
   syncCode: string
-): Promise<{ vault: Vault | null; error?: string }> {
+): Promise<{ vault: Vault | null; updatedAt?: string; error?: string }> {
   const code = syncCode.trim().toUpperCase();
   if (!code) return { vault: null };
   try {
     const res = await fetch(
-      `${SUPABASE_URL}/rest/v1/personal_vaults?sync_code=eq.${encodeURIComponent(code)}&select=vault_json`,
+      `${SUPABASE_URL}/rest/v1/personal_vaults?sync_code=eq.${encodeURIComponent(code)}&select=vault_json,updated_at`,
       { headers: HEADERS }
     );
     if (!res.ok) {
       const text = await res.text();
       return { vault: null, error: `Pull ${res.status}: ${text.slice(0, 80)}` };
     }
-    const rows = (await res.json()) as { vault_json?: Vault }[];
-    return { vault: rows.at(0)?.vault_json ?? null };
+    const rows = (await res.json()) as { vault_json?: Vault; updated_at?: string }[];
+    return {
+      vault: rows.at(0)?.vault_json ?? null,
+      updatedAt: rows.at(0)?.updated_at,
+    };
   } catch (err) {
     return { vault: null, error: err instanceof Error ? err.message : "Network error" };
   }
