@@ -18,8 +18,25 @@ export function MemoryCollage({ items, tags, onSelect }: MemoryCollageProps) {
   }, [items, selectedTagId]);
 
   const shuffled = useMemo(() => {
+    if (pool.length <= 4) return pool;
+
+    // When freshly opened or a new item was just added (seed === 0),
+    // keep the newest item in slot 1 and shuffle the rest
+    if (seed === 0) {
+      const [newest, ...rest] = pool;
+      let s = rest.length * 17 + 1;
+      const nextRand = () => {
+        s = (s * 16807) % 2147483647;
+        return (s - 1) / 2147483646;
+      };
+      for (let i = rest.length - 1; i > 0; i--) {
+        const j = Math.floor(nextRand() * (i + 1));
+        [rest[i], rest[j]] = [rest[j], rest[i]];
+      }
+      return [newest, ...rest.slice(0, 3)];
+    }
+
     const copy = [...pool];
-    // Deterministic Fisher-Yates shuffle driven by `seed`
     let s = seed + copy.length * 17 + 1;
     const nextRand = () => {
       s = (s * 16807) % 2147483647;
