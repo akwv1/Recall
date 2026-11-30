@@ -16,9 +16,11 @@ export type SavedItem = {
 };
 export type Tag = { id: string; name: string; color: string; triggerKeywords: string[]; contextMoments: string[] };
 export type Profile = {
-  displayName: string; avatar?: string; defaultKeepFor: KeepFor; defaultCustomShelfLife?: CustomShelfLife;
+  displayName: string; avatar?: string; collageEnabled?: boolean; collageTagIds?: string[];
+  defaultKeepFor: KeepFor; defaultCustomShelfLife?: CustomShelfLife;
   theme: Theme; accentTheme: AccentTheme;
 };
+
 export type Vault = { items: SavedItem[]; tags: Tag[]; profile: Profile; moments: Moment[] };
 export const STORAGE_KEY = 'recall-vault-v1';
 export const COLORS = [
@@ -240,6 +242,10 @@ export function parseBackup(value: unknown): Vault {
     profile: {
       displayName: typeof profile.displayName === 'string' ? profile.displayName.slice(0, 32) : defaults.profile.displayName,
       avatar: typeof profile.avatar === 'string' && profile.avatar.startsWith('data:image/') ? profile.avatar : undefined,
+      collageEnabled: profile.collageEnabled === false ? false : true,
+      collageTagIds: Array.isArray(profile.collageTagIds)
+        ? profile.collageTagIds.filter((id): id is string => typeof id === 'string')
+        : [],
       defaultKeepFor: keepForValues.includes(profile.defaultKeepFor as KeepFor) ? profile.defaultKeepFor as KeepFor : defaults.profile.defaultKeepFor,
       defaultCustomShelfLife,
       theme: profile.theme === 'dark' ? 'dark' : 'light',
