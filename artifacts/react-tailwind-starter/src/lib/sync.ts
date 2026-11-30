@@ -1,10 +1,12 @@
 import { SavedItem, Vault } from "./recall";
 
-const SUPABASE_URL = "https://supabase.co";
+const PROJECT_ID = "hzqthchhjonsvicqrvqm";
+const SUPABASE_URL = `https://${PROJECT_ID}.supabase.co`;
 const SUPABASE_KEY = "sb_publishable_yejZsEudNv8NKfBaagXLyQ_2Se-euPV";
 
 const HEADERS = {
   apikey: SUPABASE_KEY,
+  Accept: "application/json",
   "Content-Type": "application/json",
 };
 
@@ -23,13 +25,24 @@ export async function pushPersonalVault(
 ): Promise<{ ok: boolean; error?: string }> {
   const code = syncCode.trim().toUpperCase();
   if (!code) return { ok: false, error: "No sync code" };
+
+  // Strip large base64 photo strings so iOS Safari never throws "Load failed" on huge POST bodies
+  const lightVault: Vault = {
+    ...vault,
+    profile: { ...vault.profile, avatar: undefined },
+    items: vault.items.map((item) => ({
+      ...item,
+      photoDataUrl: undefined,
+    })),
+  };
+
   try {
     const res = await fetch(`${SUPABASE_URL}/rest/v1/personal_vaults?on_conflict=sync_code`, {
       method: "POST",
-      headers: { ...HEADERS, Prefer: "resolution=merge-duplicates,return=minimal" },
+      headers: { ...HEADERS, Prefer: "resolution=merge-duplicates,return=representation" },
       body: JSON.stringify({
         sync_code: code,
-        vault_json: vault,
+        vault_json: lightVault,
         updated_at: new Date().toISOString(),
       }),
     });
@@ -67,6 +80,7 @@ export async function pullPersonalVault(
 export async function pushSharedTagItem(boardCode: string, item: SavedItem): Promise<boolean> {
   const code = boardCode.trim().toUpperCase();
   if (!code) return false;
+  const lightItem: SavedItem = { ...item, photoDataUrl: undefined };
   try {
     const res = await fetch(`${SUPABASE_URL}/rest/v1/shared_tag_items?on_conflict=id`, {
       method: "POST",
@@ -74,7 +88,7 @@ export async function pushSharedTagItem(boardCode: string, item: SavedItem): Pro
       body: JSON.stringify({
         id: `${code}_${item.id}`,
         board_code: code,
-        item_json: item,
+        item_json: lightItem,
         updated_at: new Date().toISOString(),
       }),
     });
