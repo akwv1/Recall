@@ -80,21 +80,42 @@ function RecallApp() {
           return;
         }
         const remote = pullRes.vault;
-        if (remote && Array.isArray(remote.items)) {
-          if (overrideCode && nextVault.items.length === 0) {
-            nextVault = { ...remote, profile: { ...remote.profile, syncCode: overrideCode } };
+                if (remote && Array.isArray(remote.items)) {
+          const localMap = new Map(nextVault.items.map((i) => [i.id, i]));
+          for (const rItem of remote.items) {
+            const existing = localMap.get(rItem.id);
+            if (!existing) {
+              localMap.set(rItem.id, rItem);
+              changed = true;
+            }
+          }
+
+          // Sync profile settings (name, theme, accent, defaults) & tags/moments
+          const mergedProfile = {
+            ...nextVault.profile,
+            ...remote.profile,
+            syncCode: nextVault.profile.syncCode,
+          };
+          if (JSON.stringify(mergedProfile) !== JSON.stringify(nextVault.profile)) {
             changed = true;
-          } else {
-            const localMap = new Map(nextVault.items.map((i) => [i.id, i]));
-            for (const rItem of remote.items) {
-              if (!localMap.has(rItem.id)) {
-                localMap.set(rItem.id, rItem);
-                changed = true;
-              }
+          }
+
+          const tagMap = new Map(nextVault.tags.map((t) => [t.id, t]));
+          for (const rTag of remote.tags || []) {
+            if (!tagMap.has(rTag.id)) {
+              tagMap.set(rTag.id, rTag);
+              changed = true;
             }
-            if (changed) {
-              nextVault = { ...nextVault, items: Array.from(localMap.values()) };
-            }
+          }
+
+          if (changed) {
+            nextVault = {
+              ...nextVault,
+              profile: mergedProfile,
+              tags: Array.from(tagMap.values()),
+              moments: remote.moments?.length ? remote.moments : nextVault.moments,
+              items: Array.from(localMap.values()),
+            };
           }
         }
       }
