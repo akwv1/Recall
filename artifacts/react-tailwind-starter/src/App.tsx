@@ -61,11 +61,11 @@ function RecallApp() {
     if (!persistVault(next)) { notify('Your browser storage is full. Remove a photo or export a backup, then try again.'); return false; }
     setVault(next); if (message) notify(message); return true;
   };
-    const skipNextPushRef = useRef(false);
-    const lastSeenRemoteAtRef = useRef<string>("");
+  
+  const skipNextPushRef = useRef(false);
+  const lastSeenRemoteAtRef = useRef<string>("");
   const [syncing, setSyncing] = useState(false);
 
-  // 1. Pull latest personal vault + any shared tag board items when app opens or regains focus
   const syncNow = async (silent = true, overrideCode?: string) => {
     setSyncing(true);
     try {
@@ -83,9 +83,13 @@ function RecallApp() {
         const remote = pullRes.vault;
         const remoteAt = pullRes.updatedAt || "";
 
-        if (remote && Array.isArray(remote.items) && remoteAt && remoteAt !== lastSeenRemoteAtRef.current) {
+        if (
+          remote &&
+          Array.isArray(remote.items) &&
+          remoteAt &&
+          (overrideCode || remoteAt !== lastSeenRemoteAtRef.current)
+        ) {
           lastSeenRemoteAtRef.current = remoteAt;
-          // Preserve any local-only photoDataUrl blobs while adopting the latest cloud vault state
           const localPhotos = new Map(
             nextVault.items.filter((i) => i.photoDataUrl).map((i) => [i.id, i.photoDataUrl!])
           );
@@ -105,6 +109,10 @@ function RecallApp() {
             items: mergedItems,
           };
           changed = true;
+        } else if (!remote && nextVault.profile.syncCode) {
+          // Brand-new sync code with no cloud row yet—seed it once
+          const pushRes = await pushPersonalVault(nextVault.profile.syncCode, nextVault);
+          if (pushRes.updatedAt) lastSeenRemoteAtRef.current = pushRes.updatedAt;
         }
       }
 
@@ -133,14 +141,6 @@ function RecallApp() {
         persistVault(nextVault);
       }
 
-      if (nextVault.profile.syncCode) {
-        const pushRes = await pushPersonalVault(nextVault.profile.syncCode, nextVault);
-        if (!pushRes.ok) {
-          if (!silent) notify(pushRes.error || "Push failed");
-          return;
-        }
-      }
-
       if (!silent) notify("Synced with cloud!");
     } finally {
       setSyncing(false);
@@ -148,44 +148,37 @@ function RecallApp() {
   };
 
   const syncNowRef = useRef(syncNow);
-syncNowRef.current = syncNow;
+  syncNowRef.current = syncNow;
 
-useEffect(() => {
-  void syncNowRef.current(true);
-  const timer = window.setInterval(() => {
-    if (document.visibilityState === "visible") void syncNowRef.current(true);
-  }, 5000);
-  const onFocus = () => void syncNowRef.current(true);
-  const onVis = () => {
-    if (document.visibilityState === "visible") void syncNowRef.current(true);
-  };
-  window.addEventListener("focus", onFocus);
-  document.addEventListener("visibilitychange", onVis);
-  return () => {
-    window.clearInterval(timer);
-    window.removeEventListener("focus", onFocus);
-    document.removeEventListener("visibilitychange", onVis);
-  };
-}, [vault.profile.syncCode, vault.tags.map((t) => t.shareCode).join(",")]);
-  
+  // Poll every 4 seconds while active (pull-only so it never overwrites remote edits!)
   useEffect(() => {
-    void syncNow(true);
-    const onFocus = () => void syncNow(true);
+    void syncNowRef.current(true);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void syncNowRef.current(true);
+    }, 4000);
+    const onFocus = () => void syncNowRef.current(true);
+    const onVis = () => {
+      if (document.visibilityState === "visible") void syncNowRef.current(true);
+    };
     window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") void syncNow(true);
-    });
-    return () => window.removeEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, [vault.profile.syncCode, vault.tags.map((t) => t.shareCode).join(",")]);
 
-  // 2. Push local changes automatically whenever vault updates
+  // Push immediately whenever local vault is modified by the user
   useEffect(() => {
     if (skipNextPushRef.current) {
       skipNextPushRef.current = false;
       return;
     }
     if (vault.profile.syncCode) {
-      void pushPersonalVault(vault.profile.syncCode, vault);
+      void pushPersonalVault(vault.profile.syncCode, vault).then((res) => {
+        if (res.updatedAt) lastSeenRemoteAtRef.current = res.updatedAt;
+      });
     }
     for (const tag of vault.tags) {
       if (!tag.shareCode) continue;
@@ -195,6 +188,7 @@ useEffect(() => {
       }
     }
   }, [vault]);
+
   useEffect(() => {
     const cleaned = archiveExpired(vault.items);
     if (cleaned.some((item, index) => item !== vault.items[index])) updateVault({ ...vault, items: cleaned });
