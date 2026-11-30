@@ -29,7 +29,7 @@ export async function pushPersonalVault(
   // Strip large base64 photo strings so iOS Safari never throws "Load failed" on huge POST bodies
   const lightVault: Vault = {
     ...vault,
-    profile: { ...vault.profile, avatar: undefined },
+    profile: vault.profile,
     items: vault.items.map((item) => ({
       ...item,
       photoDataUrl: undefined,
