@@ -99,7 +99,7 @@ function RecallApp() {
             ...remote,
             profile: {
               ...remote.profile,
-              avatar: nextVault.profile.avatar,
+              avatar: remote.profile.avatar || nextVault.profile.avatar,
               syncCode: nextVault.profile.syncCode,
             },
             items: mergedItems,
@@ -147,6 +147,27 @@ function RecallApp() {
     }
   };
 
+  const syncNowRef = useRef(syncNow);
+syncNowRef.current = syncNow;
+
+useEffect(() => {
+  void syncNowRef.current(true);
+  const timer = window.setInterval(() => {
+    if (document.visibilityState === "visible") void syncNowRef.current(true);
+  }, 5000);
+  const onFocus = () => void syncNowRef.current(true);
+  const onVis = () => {
+    if (document.visibilityState === "visible") void syncNowRef.current(true);
+  };
+  window.addEventListener("focus", onFocus);
+  document.addEventListener("visibilitychange", onVis);
+  return () => {
+    window.clearInterval(timer);
+    window.removeEventListener("focus", onFocus);
+    document.removeEventListener("visibilitychange", onVis);
+  };
+}, [vault.profile.syncCode, vault.tags.map((t) => t.shareCode).join(",")]);
+  
   useEffect(() => {
     void syncNow(true);
     const onFocus = () => void syncNow(true);
