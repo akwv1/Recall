@@ -695,7 +695,7 @@ function RecallApp() {
         />
       )}
       {editItem && <EditModal item={editItem} tags={vault.tags} onClose={() => setEditItem(null)} onSave={saveEdit} />}
-      {tagDraft && <TagEditor tag={tagDraft} moments={vault.moments} onClose={() => setTagDraft(null)} onSave={saveTag} />}
+      {tagDraft && <TagEditor tag={tagDraft} moments={vault.moments} customColors={vault.profile.customColors || []} onSaveCustomColors={{customColors) => updateProfile({ customColors })} onClose={() => setTagDraft(null)} onSave={saveTag} />}
       {surprise && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-5" role="dialog" aria-modal="true" aria-label="Surprise memory">
         <div className="w-full max-w-sm rounded-[26px] border border-border bg-card p-5 shadow-xl animate-appear"><div className="mb-4 flex items-center justify-between"><span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-primary"><Shuffle size={14} /> A little nudge</span><CloseButton onClick={() => setSurprise(null)} /></div>
           <MemoryCard item={surprise} tags={vault.tags} onDone={() => { archiveItem(surprise); setSurprise(null); }} onEdit={() => { setEditItem(surprise); setSurprise(null); }} onPreview={setPreview} />
@@ -1101,7 +1101,7 @@ function EditModal({ item, tags, onClose, onSave }: { item: SavedItem; tags: Tag
   </ModalFrame>;
 }
 
-function TagEditor({ tag, moments: availableMoments, onClose, onSave }: { tag: Tag; moments: Moment[]; onClose: () => void; onSave: (tag: Tag) => void }) {
+function TagEditor({ tag, moments: availableMoments, customColors = [], onSaveCustomColors, onClose, onSave }: { tag: Tag; moments: Moment[]; customColors?: string[]; onSaveCustomColors?: (colors: string[]) => void; onClose: () => void; onSave: (tag: Tag) => void }) {
   const [name, setName] = useState(tag.name);
   const [color, setColor] = useState(tag.color);
   const [keywords, setKeywords] = useState(tag.triggerKeywords.join(', '));
@@ -1127,6 +1127,36 @@ function TagEditor({ tag, moments: availableMoments, onClose, onSave }: { tag: T
        <CustomColorPicker color={color} onChange={setColor} />
        <div className="mt-3 flex flex-wrap items-center gap-2">
          {COLORS.map(swatch => <button key={swatch} type="button" aria-label={`Choose ${swatch} tag color`} aria-pressed={color.toUpperCase() === swatch} onClick={() => setColor(swatch)} className={`h-8 w-8 rounded-full border border-border ${color.toUpperCase() === swatch ? 'ring-2 ring-primary ring-offset-2 ring-offset-background' : ''}`} style={{ backgroundColor: swatch }} data-testid={`swatch-${swatch.slice(1)}`} />)}
+             {customColors.map(swatch => (
+      <div key={swatch} className="relative">
+        <button
+          type="button"
+          aria-label={`Choose custom ${swatch}`}
+          onClick={() => setColor(swatch)}
+          className={`h-8 w-8 rounded-full border border-border ${color.toUpperCase() === swatch.toUpperCase() ? 'ring-2 ring-primary ring-offset-2 ring-offset-background' : ''}`}
+          style={{ backgroundColor: swatch }}
+        />
+        <button
+          type="button"
+          aria-label={`Remove ${swatch}`}
+          onClick={() => onSaveCustomColors?.(customColors.filter(c => c.toUpperCase() !== swatch.toUpperCase()))}
+          className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-foreground text-[9px] font-bold text-background shadow"
+        >
+          ×
+        </button>
+      </div>
+    ))}
+    {/^#[0-9a-f]{6}$/i.test(color) &&
+      !COLORS.some(c => c.toUpperCase() === color.toUpperCase()) &&
+      !customColors.some(c => c.toUpperCase() === color.toUpperCase()) && (
+        <button
+          type="button"
+          onClick={() => onSaveCustomColors?.([...customColors, color.toUpperCase()])}
+          className="flex h-8 items-center gap-1 rounded-full border border-dashed border-primary/60 bg-secondary px-2.5 text-[11px] font-semibold text-primary hover:bg-accent/50"
+        >
+          + Save
+        </button>
+      )}
          <label className="ml-auto flex h-9 items-center gap-2 rounded-lg border border-border bg-card px-2.5"><span className="text-[10px] font-semibold uppercase text-muted-foreground">Hex</span><input value={color} onChange={event => { if (/^#[0-9a-fA-F]{0,6}$/.test(event.target.value)) setColor(event.target.value); }} onBlur={() => { if (!/^#[0-9a-f]{6}$/i.test(color)) setColor(tag.color); }} maxLength={7} className="w-[76px] bg-transparent font-mono text-xs uppercase outline-none" aria-label="Tag color hex code" data-testid="input-tag-color-hex" /></label>
          <span className="rounded-full px-3 py-1.5 text-[11px] font-semibold" style={{ backgroundColor: color, color: readableColor(/^#[0-9a-f]{6}$/i.test(color) ? color : tag.color) }} data-testid="preview-tag-pill">{name || 'Preview tag'}</span>
        </div>
@@ -1192,34 +1222,104 @@ function TagEditor({ tag, moments: availableMoments, onClose, onSave }: { tag: T
     <button type="button" onClick={submit} disabled={!name.trim()} className="mt-5 w-full rounded-full bg-foreground py-3 text-sm font-semibold text-background disabled:opacity-40" data-testid="button-save-tag">Save tag</button>
   </ModalFrame>;
 }
-function hexToHsl(hex: string) {
+function hexToHsv(hex: string) {
   const raw = /^#[0-9a-f]{6}$/i.test(hex) ? hex.slice(1) : 'd99a78';
-  const r = parseInt(raw.slice(0, 2), 16) / 255, g = parseInt(raw.slice(2, 4), 16) / 255, b = parseInt(raw.slice(4, 6), 16) / 255;
-  const max = Math.max(r, g, b), min = Math.min(r, g, b); let h = 0, s = 0; const l = (max + min) / 2;
-  if (max !== min) { const delta = max - min; s = l > .5 ? delta / (2 - max - min) : delta / (max + min); switch (max) { case r: h = (g - b) / delta + (g < b ? 6 : 0); break; case g: h = (b - r) / delta + 2; break; default: h = (r - g) / delta + 4; } h *= 60; }
-  return { h, s: s * 100, l: l * 100 };
-}
-function hslToHex(h: number, s: number, l: number) {
-  const a = s * Math.min(l, 100 - l) / 10000;
-  const f = (n: number) => { const k = (n + h / 30) % 12; const c = l / 100 - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); return Math.round(255 * c).toString(16).padStart(2, '0'); };
-  return `#${f(0)}${f(8)}${f(4)}`;
-}
-function CustomColorPicker({ color, onChange }: { color: string; onChange: (color: string) => void }) {
-  const initial = hexToHsl(color);
-  const [hue, setHue] = useState(initial.h); const [sl, setSl] = useState({ s: initial.s, l: initial.l });
-  const [lastColor, setLastColor] = useState(color);
-  useEffect(() => { if (lastColor !== color && /^#[0-9a-f]{6}$/i.test(color)) { const next = hexToHsl(color); setLastColor(color); setHue(next.h); setSl({ s: next.s, l: next.l }); } }, [color, lastColor]);
-  const pickerRef = useRef<HTMLDivElement>(null);
-  function pick(event: React.PointerEvent<HTMLDivElement>) {
-    const rect = event.currentTarget.getBoundingClientRect(); const s = Math.max(0, Math.min(100, (event.clientX - rect.left) / rect.width * 100)); const l = Math.max(0, Math.min(100, (1 - (event.clientY - rect.top) / rect.height) * 100));
-    setSl({ s, l }); onChange(hslToHex(hue, s, l));
+  const r = parseInt(raw.slice(0, 2), 16) / 255;
+  const g = parseInt(raw.slice(2, 4), 16) / 255;
+  const b = parseInt(raw.slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  let h = 0;
+  if (d !== 0) {
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+    else if (max === g) h = ((b - r) / d + 2) * 60;
+    else h = ((r - g) / d + 4) * 60;
   }
-  return <div>
-    <div ref={pickerRef} className="sl-picker relative h-36 w-full overflow-hidden rounded-xl border border-border" style={{ backgroundColor: `hsl(${hue} 100% 50%)` }} onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); pick(event); }} onPointerMove={event => { if (event.buttons) pick(event); }} role="slider" aria-label="Saturation and lightness" aria-valuetext={`Saturation ${Math.round(sl.s)}%, lightness ${Math.round(sl.l)}%`} tabIndex={0} onKeyDown={event => { const ds = event.shiftKey ? 10 : 2; const next = { s: Math.max(0, Math.min(100, sl.s + (event.key === 'ArrowRight' ? ds : event.key === 'ArrowLeft' ? -ds : 0))), l: Math.max(0, Math.min(100, sl.l + (event.key === 'ArrowUp' ? ds : event.key === 'ArrowDown' ? -ds : 0))) }; if (event.key.startsWith('Arrow')) { event.preventDefault(); setSl(next); onChange(hslToHex(hue, next.s, next.l)); } }}>
-      <span className="pointer-events-none absolute h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_1px_5px_rgba(0,0,0,.45)]" style={{ left: `${sl.s}%`, top: `${100 - sl.l}%` }} />
+  const s = max === 0 ? 0 : (d / max) * 100;
+  const v = max * 100;
+  return { h, s, v };
+}
+
+function hsvToHex(h: number, s: number, v: number) {
+  const sat = s / 100, val = v / 100;
+  const c = val * sat;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = val - c;
+  let r = 0, g = 0, b = 0;
+  if (h < 60) { r = c; g = x; }
+  else if (h < 120) { r = x; g = c; }
+  else if (h < 180) { g = c; b = x; }
+  else if (h < 240) { g = x; b = c; }
+  else if (h < 300) { r = x; b = c; }
+  else { r = c; b = x; }
+  const toHex = (n: number) => Math.round((n + m) * 255).toString(16).padStart(2, '0');
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`.toUpperCase();
+}
+
+function CustomColorPicker({ color, onChange }: { color: string; onChange: (color: string) => void }) {
+  const initial = hexToHsv(color);
+  const [hue, setHue] = useState(initial.h);
+  const [sv, setSv] = useState({ s: initial.s, v: initial.v });
+  const [lastColor, setLastColor] = useState(color.toUpperCase());
+
+  useEffect(() => {
+    const upper = color.toUpperCase();
+    if (lastColor !== upper && /^#[0-9A-F]{6}$/.test(upper)) {
+      const next = hexToHsv(upper);
+      setLastColor(upper);
+      if (next.s > 0 && next.v > 0) setHue(next.h);
+      setSv({ s: next.s, v: next.v });
+    }
+  }, [color, lastColor]);
+
+  function pick(event: React.PointerEvent<HTMLDivElement>) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const s = Math.max(0, Math.min(100, ((event.clientX - rect.left) / rect.width) * 100));
+    const v = Math.max(0, Math.min(100, (1 - (event.clientY - rect.top) / rect.height) * 100));
+    setSv({ s, v });
+    const nextHex = hsvToHex(hue, s, v);
+    setLastColor(nextHex);
+    onChange(nextHex);
+  }
+
+  return (
+    <div>
+      <div
+        className="sl-picker relative h-36 w-full overflow-hidden rounded-xl border border-border"
+        style={{ backgroundColor: `hsl(${hue} 100% 50%)` }}
+        onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); pick(event); }}
+        onPointerMove={event => { if (event.buttons) pick(event); }}
+        role="slider"
+        aria-label="Saturation and brightness"
+        aria-valuetext={`Saturation ${Math.round(sv.s)}%, brightness ${Math.round(sv.v)}%`}
+        tabIndex={0}
+      >
+        <span
+          className="pointer-events-none absolute h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_1px_5px_rgba(0,0,0,.45)]"
+          style={{ left: `${sv.s}%`, top: `${100 - sv.v}%` }}
+        />
+      </div>
+      <label className="mt-3 flex items-center gap-3">
+        <span className="w-10 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Hue</span>
+        <input
+          type="range"
+          min="0"
+          max="360"
+          value={hue}
+          onChange={event => {
+            const next = Number(event.target.value);
+            setHue(next);
+            const nextHex = hsvToHex(next, sv.s, sv.v);
+            setLastColor(nextHex);
+            onChange(nextHex);
+          }}
+          className="h-8 min-w-0 flex-1 cursor-pointer accent-primary hue-track"
+          aria-label="Hue"
+          data-testid="input-tag-hue"
+        />
+        <span className="h-6 w-6 rounded-full border border-border" style={{ backgroundColor: `hsl(${hue} 100% 50%)` }} />
+      </label>
     </div>
-    <label className="mt-3 flex items-center gap-3"><span className="w-10 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Hue</span><input type="range" min="0" max="360" value={hue} onChange={event => { const next = Number(event.target.value); setHue(next); onChange(hslToHex(next, sl.s, sl.l)); }} className="h-8 min-w-0 flex-1 cursor-pointer accent-primary hue-track" aria-label="Hue" data-testid="input-tag-hue" /><span className="h-6 w-6 rounded-full border border-border" style={{ backgroundColor: `hsl(${hue} 100% 50%)` }} /></label>
-  </div>;
+  );
 }
 function ConfirmDialog({ title, text, confirmLabel = 'Delete memory', onCancel, onConfirm }: { title: string; text: string; confirmLabel?: string; onCancel: () => void; onConfirm: () => void }) {
   return <ModalFrame title={title} onClose={onCancel}><p className="text-sm leading-6 text-muted-foreground">{text}</p><div className="mt-5 grid grid-cols-2 gap-2"><button type="button" onClick={onCancel} className="rounded-full border border-border py-2.5 text-xs font-semibold" data-testid="button-cancel-delete">Cancel</button><button type="button" onClick={onConfirm} className="rounded-full bg-destructive py-2.5 text-xs font-semibold text-destructive-foreground" data-testid="button-confirm-delete">{confirmLabel}</button></div></ModalFrame>;
