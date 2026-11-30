@@ -19,23 +19,32 @@ export function generateSyncCode(prefix = "RCL"): string {
   return `${prefix}-${code}`;
 }
 
-async function shrinkAvatar(dataUrl?: string): Promise<string | undefined> {
+async function shrinkImage(dataUrl?: string, maxDim = 160, quality = 0.75): Promise<string | undefined> {
   if (!dataUrl || !dataUrl.startsWith("data:image")) return dataUrl;
-  if (dataUrl.length < 40_000) return dataUrl;
+  if (maxDim <= 160 && dataUrl.length < 40_000) return dataUrl;
+  if (maxDim > 160 && dataUrl.length < 90_000) return dataUrl;
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
-      const size = 160;
       const canvas = document.createElement("canvas");
-      canvas.width = size;
-      canvas.height = size;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return resolve(undefined);
-      const min = Math.min(img.width, img.height);
-      const sx = (img.width - min) / 2;
-      const sy = (img.height - min) / 2;
-      ctx.drawImage(img, sx, sy, min, min, 0, 0, size, size);
-      resolve(canvas.toDataURL("image/jpeg", 0.75));
+      if (maxDim <= 160) {
+        canvas.width = maxDim;
+        canvas.height = maxDim;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return resolve(undefined);
+        const min = Math.min(img.width, img.height);
+        const sx = (img.width - min) / 2;
+        const sy = (img.height - min) / 2;
+        ctx.drawImage(img, sx, sy, min, min, 0, 0, maxDim, maxDim);
+      } else {
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return resolve(undefined);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      }
+      resolve(canvas.toDataURL("image/jpeg", quality));
     };
     img.onerror = () => resolve(undefined);
     img.src = dataUrl;
@@ -49,14 +58,18 @@ export async function pushPersonalVault(
   const code = syncCode.trim().toUpperCase();
   if (!code) return { ok: false, error: "No sync code" };
 
-  const smallAvatar = await shrinkAvatar(vault.profile.avatar);
+  const smallAvatar = await shrinkImage(vault.profile.avatar, 160, 0.75);
+  const compactItems = await Promise.all(
+    vault.items.map(async (item) => ({
+      ...item,
+      photoDataUrl: await shrinkImage(item.photoDataUrl, 720, 0.72),
+    }))
+  );
+
   const lightVault: Vault = {
     ...vault,
     profile: { ...vault.profile, avatar: smallAvatar },
-    items: vault.items.map((item) => ({
-      ...item,
-      photoDataUrl: undefined,
-    })),
+    items: compactItems,
   };
 
   try {
@@ -107,7 +120,10 @@ export async function pullPersonalVault(
 export async function pushSharedTagItem(boardCode: string, item: SavedItem): Promise<boolean> {
   const code = boardCode.trim().toUpperCase();
   if (!code) return false;
-  const lightItem: SavedItem = { ...item, photoDataUrl: undefined };
+  const lightItem: SavedItem = {
+    ...item,
+    photoDataUrl: await shrinkImage(item.photoDataUrl, 720, 0.72),
+  };
   try {
     const res = await fetch(`${SUPABASE_URL}/rest/v1/shared_tag_items?on_conflict=id`, {
       method: "POST",
