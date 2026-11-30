@@ -200,16 +200,12 @@ function RecallApp() {
               <Shuffle size={13} /> Surprise me
             </button>
           </div>
-           {vault.profile.collageEnabled !== false && (
-            <div className="mt-5">
-              <MemoryCollage
-                items={activeItems}
-                tags={vault.tags}
-                selectedTagIds={vault.profile.collageTagIds || []}
-                onChangeTags={(collageTagIds) => updateProfile({ collageTagIds })}
-                onPreview={setPreview}
-              />
-            </div>
+          {vault.profile.collageEnabled !== false && (
+            <MemoryCollage
+              items={activeItems}
+              tags={vault.tags}
+              onSelect={(item) => setEditItem(item)}
+            />
           )}
           <div className="no-scrollbar mt-6 flex gap-2 overflow-x-auto pb-2" role="tablist" aria-label="Choose a context moment">
             {[...vault.moments].sort((a, b) => a.order - b.order).map(entry => <button key={entry.id} type="button" role="tab" aria-selected={moment === entry.id} onClick={() => setMoment(entry.id)}
@@ -318,6 +314,23 @@ function RecallApp() {
             <StatCard label="Cleared this week" value={vault.items.filter(item => item.archivedAt && Date.now() - new Date(item.archivedAt).getTime() < 7 * 86400000).length} icon={<Check size={16} />} />
           </div>
           <div className="mt-5 space-y-3">
+            <div className="flex items-center justify-between rounded-2xl border border-border bg-card p-4">
+              <div>
+                <p className="text-sm font-semibold">Memory Board widget</p>
+                <p className="text-xs text-muted-foreground">Show a shuffled collage with captions on your home screen.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => updateProfile({ collageEnabled: vault.profile.collageEnabled === false })}
+                className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                  vault.profile.collageEnabled !== false
+                    ? 'bg-foreground text-background'
+                    : 'border border-border bg-secondary text-muted-foreground'
+                }`}
+              >
+                {vault.profile.collageEnabled !== false ? 'On' : 'Off'}
+              </button>
+            </div>
             <div className="rounded-2xl border border-border bg-card p-4">
               <div className="flex items-center gap-2"><Clock3 size={16} className="text-primary" /><h2 className="text-sm font-semibold">Default shelf life</h2></div>
               <p className="mt-1 text-xs text-muted-foreground">New memories stay active for…</p>
