@@ -156,90 +156,34 @@ function RecallApp() {
       if (filterTag === tagId) setFilterTag('');
     } });
   }  
+  
   const existingUrls = useMemo(
-    () => new Set(vault.items.map((item) => item.url).filter((u): u is string => Boolean(u))),
-    [vault.items]
+    () => new Set(activeItems.map((item) => item.url).filter((u): u is string => Boolean(u))),
+    [activeItems]
   );
 
-
-165
-166
-167
-168
-169
-170
-171
-172
-173
-174
-175
-176
-177
-178
-179
-180
-181
-182
-183
-184
-185
-186
-187
-188
-189
-190
-191
-192
-193
-194
-195
-196
-197
-198
-199
-200
-201
-202
-203
-204
-205
-206
-207
-208
-209
-210
-211
-212
-213
-214
-215
-216
-217
-218
-219
-   async function quickSaveUrl(rawUrl: string) {
+  async function quickSaveUrl(rawUrl: string) {
     const url = safeUrl(rawUrl);
     if (!url) return;
     let title = url;
     let thumbnailUrl: string | undefined;
 
-    // Extract YouTube video ID from youtu.be, ://youtube.com, or ://youtube.com
     let ytId: string | null = null;
     try {
       const parsed = new URL(url);
       if (parsed.hostname === "youtu.be") {
-        ytId = parsed.pathname.slice(1).split("/")[0] || null;
+        ytId = parsed.pathname.slice(1).split("/").at(0) || null;
       } else if (parsed.hostname.includes("youtube.com")) {
         ytId =
           parsed.searchParams.get("v") ||
-          (parsed.pathname.startsWith("/shorts/") ? parsed.pathname.split("/")[2] : null);
+          (parsed.pathname.startsWith("/shorts/") ? parsed.pathname.split("/").at(2) || null : null);
       }
     } catch {
       // Ignore URL parse edge cases
     }
 
     if (ytId) {
-      const cleanYtUrl = `https://www.://youtube.com?v=${ytId}`;
+      const cleanYtUrl = `https://youtube.com{ytId}`;
       thumbnailUrl = `https://ytimg.com{ytId}/hqdefault.jpg`;
       try {
         const res = await fetch(
@@ -279,7 +223,8 @@ function RecallApp() {
       customShelfLife: keepFor === "custom" ? vault.profile.defaultCustomShelfLife : undefined,
       expiresAt: expiryFor(keepFor, vault.profile.defaultCustomShelfLife),
     });
-  }  
+  }
+
   function surpriseMe() {
     if (!activeItems.length) { notify('Save a memory first and it can surprise you later.'); return; }
     setSurprise(activeItems[Math.floor(Math.random() * activeItems.length)]);
