@@ -16,9 +16,10 @@ export type SavedItem = {
   keepFor: KeepFor; customShelfLife?: CustomShelfLife; createdAt: string;
   expiresAt?: string; archivedAt?: string; archivedReason?: string;
 };
-export type Tag = { id: string; name: string; color: string; triggerKeywords: string[]; contextMoments: string[] };
+export type Tag = { id: string; name: string; color: string; triggerKeywords: string[]; contextMoments: string[]; shareCode?: string };
 export type Profile = {
   displayName: string; avatar?: string; collageEnabled?: boolean; collageTagIds?: string[];
+  syncCode?: string;
   defaultKeepFor: KeepFor; defaultCustomShelfLife?: CustomShelfLife;
   theme: Theme; accentTheme: AccentTheme;
 };
@@ -159,6 +160,7 @@ export function parseBackup(value: unknown): Vault {
       !/^#[0-9a-f]{6}$/i.test(tag.color) ||
       !Array.isArray(tag.triggerKeywords) ||
       !tag.triggerKeywords.every(keyword => typeof keyword === 'string') ||
+      shareCode: typeof tag.shareCode === 'string' && tag.shareCode.trim() ? tag.shareCode.trim().toUpperCase() : undefined,
       !Array.isArray(tag.contextMoments) ||
       !tag.contextMoments.every(moment => typeof moment === 'string')
     ) {
@@ -253,6 +255,7 @@ export function parseBackup(value: unknown): Vault {
     profile: {
       displayName: typeof profile.displayName === 'string' ? profile.displayName.slice(0, 32) : defaults.profile.displayName,
       avatar: typeof profile.avatar === 'string' && profile.avatar.startsWith('data:image/') ? profile.avatar : undefined,
+      syncCode: typeof profile.syncCode === 'string' && profile.syncCode.trim() ? profile.syncCode.trim().toUpperCase() : undefined,
       collageEnabled: profile.collageEnabled === false ? false : true,
       collageTagIds: Array.isArray(profile.collageTagIds)
         ? profile.collageTagIds.filter((id): id is string => typeof id === 'string')
