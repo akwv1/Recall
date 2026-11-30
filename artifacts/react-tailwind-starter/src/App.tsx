@@ -65,30 +65,40 @@ function RecallApp() {
   const [syncing, setSyncing] = useState(false);
 
   // 1. Pull latest personal vault + any shared tag board items when app opens or regains focus
-  const syncNow = async (silent = true) => {
+  const syncNow = async (silent = true, overrideCode?: string) => {
     setSyncing(true);
     try {
-      let nextVault = vault;
-      let changed = false;
+      let nextVault = overrideCode
+        ? { ...vault, profile: { ...vault.profile, syncCode: overrideCode } }
+        : vault;
+      let changed = Boolean(overrideCode);
 
       if (nextVault.profile.syncCode) {
-        const remote = await pullPersonalVault(nextVault.profile.syncCode);
+        const pullRes = await pullPersonalVault(nextVault.profile.syncCode);
+        if (pullRes.error) {
+          if (!silent) notify(pullRes.error);
+          return;
+        }
+        const remote = pullRes.vault;
         if (remote && Array.isArray(remote.items)) {
-          // Merge remote items that aren't locally present yet (great for Shortcut Web View -> Home Screen!)
-          const localMap = new Map(nextVault.items.map((i) => [i.id, i]));
-          for (const rItem of remote.items) {
-            if (!localMap.has(rItem.id)) {
-              localMap.set(rItem.id, rItem);
-              changed = true;
+          if (overrideCode && nextVault.items.length === 0) {
+            nextVault = { ...remote, profile: { ...remote.profile, syncCode: overrideCode } };
+            changed = true;
+          } else {
+            const localMap = new Map(nextVault.items.map((i) => [i.id, i]));
+            for (const rItem of remote.items) {
+              if (!localMap.has(rItem.id)) {
+                localMap.set(rItem.id, rItem);
+                changed = true;
+              }
             }
-          }
-          if (changed) {
-            nextVault = { ...nextVault, items: Array.from(localMap.values()) };
+            if (changed) {
+              nextVault = { ...nextVault, items: Array.from(localMap.values()) };
+            }
           }
         }
       }
 
-      // Pull items from any tags that have a shareCode (e.g. shared with your girlfriend)
       const sharedTags = nextVault.tags.filter((t) => Boolean(t.shareCode));
       if (sharedTags.length > 0) {
         const localMap = new Map(nextVault.items.map((i) => [i.id, i]));
@@ -113,7 +123,16 @@ function RecallApp() {
         setVault(nextVault);
         persistVault(nextVault);
       }
-      if (!silent) notify("Synced with cloud.");
+
+      if (nextVault.profile.syncCode) {
+        const pushRes = await pushPersonalVault(nextVault.profile.syncCode, nextVault);
+        if (!pushRes.ok) {
+          if (!silent) notify(pushRes.error || "Push failed");
+          return;
+        }
+      }
+
+      if (!silent) notify("Synced with cloud!");
     } finally {
       setSyncing(false);
     }
