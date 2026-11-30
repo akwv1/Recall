@@ -338,36 +338,6 @@ function RecallApp() {
       customShelfLife: keepFor === "custom" ? vault.profile.defaultCustomShelfLife : undefined,
       expiresAt: expiryFor(keepFor, vault.profile.defaultCustomShelfLife),
     });
-  const handledShareRef = useRef(false);
-  useEffect(() => {
-    if (handledShareRef.current) return;
-    const params = new URLSearchParams(window.location.search);
-    const sharedRaw = params.get("save") || params.get("url") || params.get("text");
-    if (!sharedRaw) return;
-
-    handledShareRef.current = true;
-    // Clean the URL bar immediately so refreshing won't duplicate the save
-    window.history.replaceState({}, "", window.location.pathname);
-
-    const urlMatch = sharedRaw.match(/https?:\/\/[^\s]+/i)?.at(0);
-    if (urlMatch && safeUrl(urlMatch)) {
-      void quickSaveUrl(urlMatch);
-    } else if (sharedRaw.trim()) {
-      const body = sharedRaw.trim();
-      const tagId = autoTag(body, vault.tags);
-      const keepFor = vault.profile.defaultKeepFor;
-      addItem({
-        kind: "note",
-        title: body.split("\n").at(0)!.slice(0, 70),
-        text: body,
-        tagId,
-        keepFor,
-        customShelfLife: keepFor === "custom" ? vault.profile.defaultCustomShelfLife : undefined,
-        expiresAt: expiryFor(keepFor, vault.profile.defaultCustomShelfLife),
-      });
-    }
-  }, []);
-  }
 
   function surpriseMe() {
     if (!activeItems.length) { notify('Save a memory first and it can surprise you later.'); return; }
