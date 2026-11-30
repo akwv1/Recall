@@ -8,8 +8,10 @@ export type Moment = {
 };
 export type Theme = 'light' | 'dark';
 export type AccentTheme = 'warm-paper' | 'sage-studio' | 'midnight-slate' | 'soft-lavender';
+export type ChecklistItem = { id: string; text: string; done: boolean };
 export type SavedItem = {
   id: string; kind: 'note' | 'link' | 'photo'; title: string; text?: string;
+  checklist?: ChecklistItem[];
   url?: string; thumbnailUrl?: string; photoDataUrl?: string; tagId?: string;
   keepFor: KeepFor; customShelfLife?: CustomShelfLife; createdAt: string;
   expiresAt?: string; archivedAt?: string; archivedReason?: string;
@@ -214,6 +216,15 @@ export function parseBackup(value: unknown): Vault {
       kind,
       title: item.title,
       text: item.text as string | undefined,
+      checklist: Array.isArray(item.checklist)
+        ? item.checklist
+         .map((entry) => {
+           const row = record(entry);
+           if (!row || typeof row.id !== 'string' || typeof row.text !== 'string') return null;
+           return { id: row.id, text: row.text.slice(0, 140), done: Boolean(row.done) };
+         })
+         .filter((entry): entry is ChecklistItem => entry !== null)
+        : undefined,
       url,
       thumbnailUrl,
       photoDataUrl,
