@@ -338,7 +338,7 @@ function RecallApp() {
       customShelfLife: keepFor === "custom" ? vault.profile.defaultCustomShelfLife : undefined,
       expiresAt: expiryFor(keepFor, vault.profile.defaultCustomShelfLife),
     });
-
+  }
   function surpriseMe() {
     if (!activeItems.length) { notify('Save a memory first and it can surprise you later.'); return; }
     setSurprise(activeItems[Math.floor(Math.random() * activeItems.length)]);
