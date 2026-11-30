@@ -39,6 +39,7 @@ function RecallApp() {
   const [screen, setScreen] = useState<Screen>('now');
   const [moment, setMoment] = useState<string>(() => momentNow(readVault().moments));
   const [captureOpen, setCaptureOpen] = useState(false);
+  const [clipboardLink, setClipboardLink] = useState<string | null>(null);
   const [tutorialOpen, setTutorialOpen] = useState(
   () => localStorage.getItem("recall_tutorial_seen") !== "1"
 );
@@ -236,6 +237,21 @@ function RecallApp() {
   function addItem(item: Omit<SavedItem, 'id' | 'createdAt'>) {
     const nextItem: SavedItem = { ...item, id: id(), createdAt: new Date().toISOString() };
     if (updateVault({ ...vault, items: [nextItem, ...vault.items] }, 'Saved to your vault.')) setCaptureOpen(false);
+  }
+  async function openCaptureWithClipboardCheck() {
+     setClipboardLink(null);
+    setCaptureOpen(true);
+    try {
+      if (navigator.clipboard?.readText) {
+        const raw = (await navigator.clipboard.readText()).trim();
+        const valid = safeUrl(raw);
+        if (valid && !existingUrls.has(valid)) {
+          setClipboardLink(valid);
+        }  
+      }
+    } catch {
+      // Clipboard empty or paste dismissed—normal capture modal stays open
+    }
   }
   function archiveItem(item: SavedItem, reason = 'done') {
     updateVault({ ...vault, items: vault.items.map(current => current.id === item.id
@@ -653,11 +669,30 @@ function RecallApp() {
         } })} />}
         <nav aria-label="Main navigation" className="safe-bottom fixed inset-x-0 bottom-0 z-30 mx-auto flex max-w-md items-center justify-around border-t border-border/80 bg-background/95 px-5 pt-2.5 backdrop-blur-md">
           <button type="button" onClick={() => setScreen('now')} aria-current={screen === 'now' ? 'page' : undefined} className={`flex min-w-[76px] flex-col items-center gap-1 py-1 text-[10px] font-semibold ${screen === 'now' ? 'text-primary' : 'text-muted-foreground'}`} data-testid="nav-right-now"><Sparkles size={18} strokeWidth={1.8} /><span>Right now</span></button>
-          <button type="button" onClick={() => setCaptureOpen(true)} aria-label="Capture a memory" className="-mt-7 flex h-[58px] w-[58px] items-center justify-center rounded-full border-[5px] border-background bg-primary text-primary-foreground shadow-md transition-transform hover:-translate-y-1 active:scale-95" data-testid="button-capture"><Plus size={23} strokeWidth={2.2} /></button>
+          <button type="button" onClick={() => void openCaptureWithClipboardCheck()} aria-label="Capture a memory" className="-mt-7 flex h-[58px] w-[58px] items-center justify-center rounded-full border-[5px] border-background bg-primary text-primary-foreground shadow-md transition-transform hover:-translate-y-1 active:scale-95" data-testid="button-capture"><Plus size={23} strokeWidth={2.2} /></button>
           <button type="button" onClick={() => setScreen('saved')} aria-current={screen === 'saved' ? 'page' : undefined} className={`flex min-w-[76px] flex-col items-center gap-1 py-1 text-[10px] font-semibold ${screen === 'saved' ? 'text-primary' : 'text-muted-foreground'}`} data-testid="nav-all-saved"><Archive size={18} strokeWidth={1.8} /><span>All saved</span></button>
         </nav>
       </div>
-      {captureOpen && <CaptureModal tags={vault.tags} defaultKeepFor={vault.profile.defaultKeepFor} defaultCustomShelfLife={vault.profile.defaultCustomShelfLife} onClose={() => setCaptureOpen(false)} onSave={addItem} notify={notify} />}
+      {captureOpen && (
+        <CaptureModal
+          tags={vault.tags}
+          defaultKeepFor={vault.profile.defaultKeepFor}
+          defaultCustomShelfLife={vault.profile.defaultCustomShelfLife}
+          clipboardLink={clipboardLink}
+          onClearClipboardLink={() => setClipboardLink(null)}
+          onQuickSaveUrl={(link) => {
+            setCaptureOpen(false);
+            setClipboardLink(null);
+            void quickSaveUrl(link);
+          }}
+          onClose={() => {
+            setCaptureOpen(false);
+            setClipboardLink(null);
+          }}
+          onSave={addItem}
+          notify={notify}
+        />
+      )}
       {editItem && <EditModal item={editItem} tags={vault.tags} onClose={() => setEditItem(null)} onSave={saveEdit} />}
       {tagDraft && <TagEditor tag={tagDraft} moments={vault.moments} onClose={() => setTagDraft(null)} onSave={saveTag} />}
       {surprise && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-5" role="dialog" aria-modal="true" aria-label="Surprise memory">
@@ -670,8 +705,7 @@ function RecallApp() {
       {pendingDelete && <ConfirmDialog title="Delete this memory?" text="It will be removed from this device for good." onCancel={() => setPendingDelete(null)} onConfirm={() => deleteItem(pendingDelete)} />}
       {confirmAction && <ConfirmDialog title={confirmAction.title} text={confirmAction.text} confirmLabel={confirmAction.confirmLabel} onCancel={() => { setConfirmAction(null); if (importRef.current) importRef.current.value = ''; }} onConfirm={() => { const action = confirmAction.run; setConfirmAction(null); void action(); }} />}
       {toast && <div role="status" className="fixed bottom-24 left-1/2 z-[80] -translate-x-1/2 rounded-full bg-foreground px-4 py-2.5 text-xs font-medium text-background shadow-lg" data-testid="status-toast">{toast}</div>}
-       <ClipboardBanner existingUrls={existingUrls} onQuickSaveUrl={quickSaveUrl} />
-       <TutorialModal open={tutorialOpen} onClose={() => setTutorialOpen(false)} />
+      <TutorialModal open={tutorialOpen} onClose={() => setTutorialOpen(false)} />
    </main>
   );
 }
@@ -937,7 +971,7 @@ function ChecklistEditor({
     </div>
   );
 }
-function CaptureModal({ tags, defaultKeepFor, defaultCustomShelfLife, onClose, onSave, notify }: { tags: Tag[]; defaultKeepFor: KeepFor; defaultCustomShelfLife?: CustomShelfLife; onClose: () => void; onSave: (item: Omit<SavedItem, 'id' | 'createdAt'>) => void; notify: (message: string) => void }) {
+function CaptureModal({ tags, defaultKeepFor, defaultCustomShelfLife, clipboardLink, onClearClipboardLink, onQuickSaveUrl, onClose, onSave, notify }: { tags: Tag[]; defaultKeepFor: KeepFor; defaultCustomShelfLife?: CustomShelfLife; clipboardLink?: string | null; onClearClipboardLink?: () => void; onQuickSaveUrl?: (url: string) => void; onClose: () => void; onSave: (item: Omit<SavedItem, 'id' | 'createdAt'>) => void; notify: (message: string) => void }) {
   const [mode, setMode] = useState<Mode>('note');
   const [text, setText] = useState('');
     const [checklist, setChecklist] = useState<ChecklistItem[]>([]);
@@ -1001,6 +1035,18 @@ function CaptureModal({ tags, defaultKeepFor, defaultCustomShelfLife, onClose, o
     }
   }
   return <ModalFrame title="Save a memory" eyebrow="Capture in a moment" onClose={onClose}>
+    {clipboardLink && (
+      <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-primary/30 bg-accent/40 p-3">
+        <div className="min-w-0">
+          <p className="text-xs font-semibold text-foreground">Save link from clipboard?</p>
+          <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{clipboardLink}</p>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button type="button" onClick={() => onQuickSaveUrl?.(clipboardLink)} className="rounded-full bg-foreground px-3 py-1.5 text-[11px] font-semibold text-background">Save</button>
+          <button type="button" onClick={onClearClipboardLink} aria-label="Ignore" className="rounded-full p-1 text-muted-foreground"><X size={14} /></button>
+        </div>
+      </div>
+    )}    
     <div className="mb-4 grid grid-cols-3 rounded-full border border-border bg-secondary p-1" role="tablist" aria-label="Capture type">
       {(['note', 'link', 'photo'] as Mode[]).map(option => <button key={option} type="button" role="tab" aria-selected={mode === option} onClick={() => setMode(option)}
         className={`flex items-center justify-center gap-1.5 rounded-full py-2 text-xs font-semibold capitalize ${mode === option ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground'}`} data-testid={`tab-capture-${option}`}>{option === 'note' ? <BookOpen size={13} /> : option === 'link' ? <Link2 size={13} /> : <ImagePlus size={13} />}{option}</button>)}
