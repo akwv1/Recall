@@ -19,17 +19,40 @@ export function generateSyncCode(prefix = "RCL"): string {
   return `${prefix}-${code}`;
 }
 
+async function shrinkAvatar(dataUrl?: string): Promise<string | undefined> {
+  if (!dataUrl || !dataUrl.startsWith("data:image")) return dataUrl;
+  if (dataUrl.length < 40_000) return dataUrl;
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const size = 160;
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return resolve(undefined);
+      const min = Math.min(img.width, img.height);
+      const sx = (img.width - min) / 2;
+      const sy = (img.height - min) / 2;
+      ctx.drawImage(img, sx, sy, min, min, 0, 0, size, size);
+      resolve(canvas.toDataURL("image/jpeg", 0.75));
+    };
+    img.onerror = () => resolve(undefined);
+    img.src = dataUrl;
+  });
+}
+
 export async function pushPersonalVault(
   syncCode: string,
   vault: Vault
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; updatedAt?: string; error?: string }> {
   const code = syncCode.trim().toUpperCase();
   if (!code) return { ok: false, error: "No sync code" };
 
-  // Strip large base64 photo strings so iOS Safari never throws "Load failed" on huge POST bodies
+  const smallAvatar = await shrinkAvatar(vault.profile.avatar);
   const lightVault: Vault = {
     ...vault,
-    profile: vault.profile,
+    profile: { ...vault.profile, avatar: smallAvatar },
     items: vault.items.map((item) => ({
       ...item,
       photoDataUrl: undefined,
@@ -50,7 +73,8 @@ export async function pushPersonalVault(
       const text = await res.text();
       return { ok: false, error: `Push ${res.status}: ${text.slice(0, 80)}` };
     }
-    return { ok: true };
+    const rows = (await res.json()) as { updated_at?: string }[];
+    return { ok: true, updatedAt: rows.at(0)?.updated_at };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "Network error" };
   }
@@ -64,7 +88,7 @@ export async function pullPersonalVault(
   try {
     const res = await fetch(
       `${SUPABASE_URL}/rest/v1/personal_vaults?sync_code=eq.${encodeURIComponent(code)}&select=vault_json,updated_at`,
-      { headers: HEADERS }
+      { headers: HEADERS, cache: "no-store" }
     );
     if (!res.ok) {
       const text = await res.text();
@@ -120,7 +144,7 @@ export async function pullSharedTagItems(boardCode: string): Promise<SavedItem[]
   try {
     const res = await fetch(
       `${SUPABASE_URL}/rest/v1/shared_tag_items?board_code=eq.${encodeURIComponent(code)}&select=item_json`,
-      { headers: HEADERS }
+      { headers: HEADERS, cache: "no-store" }
     );
     if (!res.ok) return [];
     const rows = (await res.json()) as { item_json?: SavedItem }[];
