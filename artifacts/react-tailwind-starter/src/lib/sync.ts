@@ -17,7 +17,10 @@ export function generateSyncCode(prefix = "RCL"): string {
   return `${prefix}-${code}`;
 }
 
-export async function pushPersonalVault(syncCode: string, vault: Vault): Promise<{ ok: boolean; error?: string }> {
+export async function pushPersonalVault(
+  syncCode: string,
+  vault: Vault
+): Promise<{ ok: boolean; error?: string }> {
   const code = syncCode.trim().toUpperCase();
   if (!code) return { ok: false, error: "No sync code" };
   try {
@@ -31,8 +34,8 @@ export async function pushPersonalVault(syncCode: string, vault: Vault): Promise
       }),
     });
     if (!res.ok) {
-      const msg = await res.text();
-      return { ok: false, error: `HTTP ${res.status}: ${msg.slice(0, 80)}` };
+      const text = await res.text();
+      return { ok: false, error: `Push ${res.status}: ${text.slice(0, 80)}` };
     }
     return { ok: true };
   } catch (err) {
@@ -40,19 +43,24 @@ export async function pushPersonalVault(syncCode: string, vault: Vault): Promise
   }
 }
 
-export async function pullPersonalVault(syncCode: string): Promise<Vault | null> {
+export async function pullPersonalVault(
+  syncCode: string
+): Promise<{ vault: Vault | null; error?: string }> {
   const code = syncCode.trim().toUpperCase();
-  if (!code) return null;
+  if (!code) return { vault: null };
   try {
     const res = await fetch(
       `${SUPABASE_URL}/rest/v1/personal_vaults?sync_code=eq.${encodeURIComponent(code)}&select=vault_json`,
       { headers: HEADERS }
     );
-    if (!res.ok) return null;
+    if (!res.ok) {
+      const text = await res.text();
+      return { vault: null, error: `Pull ${res.status}: ${text.slice(0, 80)}` };
+    }
     const rows = (await res.json()) as { vault_json?: Vault }[];
-    return rows.at(0)?.vault_json ?? null;
-  } catch {
-    return null;
+    return { vault: rows.at(0)?.vault_json ?? null };
+  } catch (err) {
+    return { vault: null, error: err instanceof Error ? err.message : "Network error" };
   }
 }
 
@@ -62,7 +70,7 @@ export async function pushSharedTagItem(boardCode: string, item: SavedItem): Pro
   try {
     const res = await fetch(`${SUPABASE_URL}/rest/v1/shared_tag_items?on_conflict=id`, {
       method: "POST",
-      headers: { ...HEADERS, Prefer: "resolution=merge-duplicates" },
+      headers: { ...HEADERS, Prefer: "resolution=merge-duplicates,return=minimal" },
       body: JSON.stringify({
         id: `${code}_${item.id}`,
         board_code: code,
