@@ -165,51 +165,9 @@ function RecallApp() {
   async function quickSaveUrl(rawUrl: string) {
     const url = safeUrl(rawUrl);
     if (!url) return;
-    let title = url;
-    let thumbnailUrl: string | undefined;
-
-    let ytId: string | null = null;
-    try {
-      const parsed = new URL(url);
-      if (parsed.hostname === "youtu.be") {
-        ytId = parsed.pathname.slice(1).split("/").at(0) || null;
-      } else if (parsed.hostname.includes("youtube.com")) {
-        ytId =
-          parsed.searchParams.get("v") ||
-          (parsed.pathname.startsWith("/shorts/") ? parsed.pathname.split("/").at(2) || null : null);
-      }
-    } catch {
-      // Ignore URL parse edge cases
-    }
-
-    if (ytId) {
-      const cleanYtUrl = `https://youtube.com{ytId}`;
-      thumbnailUrl = `https://ytimg.com{ytId}/hqdefault.jpg`;
-      try {
-        const res = await fetch(
-          `https://youtube.com{encodeURIComponent(cleanYtUrl)}&format=json`
-        );
-        if (res.ok) {
-          const data = (await res.json()) as { title?: string };
-          if (data.title) title = data.title;
-        }
-      } catch {
-        // Fallback to noembed below
-      }
-    }
-
-    if (title === url) {
-      try {
-        const res = await fetch(`https://noembed.com{encodeURIComponent(url)}`);
-        if (res.ok) {
-          const data = (await res.json()) as { title?: string; thumbnail_url?: string };
-          if (data.title) title = data.title;
-          if (!thumbnailUrl && data.thumbnail_url) thumbnailUrl = safeUrl(data.thumbnail_url);
-        }
-      } catch {
-        // Keep URL fallback
-      }
-    }
+    const preview = await fetchLinkPreview(url);
+    const title = preview.title?.trim() || url;
+    const thumbnailUrl = preview.thumbnailUrl;
 
     const tagId = autoTag(`${title} ${url}`, vault.tags);
     const keepFor = vault.profile.defaultKeepFor;
