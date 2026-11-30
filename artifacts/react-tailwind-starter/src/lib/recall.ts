@@ -160,7 +160,6 @@ export function parseBackup(value: unknown): Vault {
       !/^#[0-9a-f]{6}$/i.test(tag.color) ||
       !Array.isArray(tag.triggerKeywords) ||
       !tag.triggerKeywords.every(keyword => typeof keyword === 'string') ||
-      shareCode: typeof tag.shareCode === 'string' && tag.shareCode.trim() ? tag.shareCode.trim().toUpperCase() : undefined,
       !Array.isArray(tag.contextMoments) ||
       !tag.contextMoments.every(moment => typeof moment === 'string')
     ) {
@@ -171,6 +170,7 @@ export function parseBackup(value: unknown): Vault {
       name: tag.name.trim(),
       color: tag.color,
       triggerKeywords: tag.triggerKeywords.map(keyword => (keyword as string).trim()).filter(Boolean),
+      shareCode: typeof tag.shareCode === 'string' && tag.shareCode.trim() ? tag.shareCode.trim().toUpperCase() : undefined,
       contextMoments: [...new Set((tag.contextMoments as string[])
         .map(momentId => momentIds.has(momentId) ? momentId : legacyMomentIds.get(momentId))
         .filter((momentId): momentId is string => !!momentId && momentIds.has(momentId)))],
