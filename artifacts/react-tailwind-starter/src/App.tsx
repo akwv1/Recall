@@ -62,6 +62,7 @@ function RecallApp() {
     setVault(next); if (message) notify(message); return true;
   };
     const skipNextPushRef = useRef(false);
+    const lastSeenRemoteAtRef = useRef<string>("");
   const [syncing, setSyncing] = useState(false);
 
   // 1. Pull latest personal vault + any shared tag board items when app opens or regains focus
@@ -80,43 +81,30 @@ function RecallApp() {
           return;
         }
         const remote = pullRes.vault;
-                if (remote && Array.isArray(remote.items)) {
-          const localMap = new Map(nextVault.items.map((i) => [i.id, i]));
-          for (const rItem of remote.items) {
-            const existing = localMap.get(rItem.id);
-            if (!existing) {
-              localMap.set(rItem.id, rItem);
-              changed = true;
-            }
-          }
+        const remoteAt = pullRes.updatedAt || "";
 
-          // Sync profile settings (name, theme, accent, defaults) & tags/moments
-          const mergedProfile = {
-            ...nextVault.profile,
-            ...remote.profile,
-            syncCode: nextVault.profile.syncCode,
+        if (remote && Array.isArray(remote.items) && remoteAt && remoteAt !== lastSeenRemoteAtRef.current) {
+          lastSeenRemoteAtRef.current = remoteAt;
+          // Preserve any local-only photoDataUrl blobs while adopting the latest cloud vault state
+          const localPhotos = new Map(
+            nextVault.items.filter((i) => i.photoDataUrl).map((i) => [i.id, i.photoDataUrl!])
+          );
+          const mergedItems = remote.items.map((rItem) =>
+            localPhotos.has(rItem.id) && !rItem.photoDataUrl
+              ? { ...rItem, photoDataUrl: localPhotos.get(rItem.id) }
+              : rItem
+          );
+
+          nextVault = {
+            ...remote,
+            profile: {
+              ...remote.profile,
+              avatar: nextVault.profile.avatar,
+              syncCode: nextVault.profile.syncCode,
+            },
+            items: mergedItems,
           };
-          if (JSON.stringify(mergedProfile) !== JSON.stringify(nextVault.profile)) {
-            changed = true;
-          }
-
-          const tagMap = new Map(nextVault.tags.map((t) => [t.id, t]));
-          for (const rTag of remote.tags || []) {
-            if (!tagMap.has(rTag.id)) {
-              tagMap.set(rTag.id, rTag);
-              changed = true;
-            }
-          }
-
-          if (changed) {
-            nextVault = {
-              ...nextVault,
-              profile: mergedProfile,
-              tags: Array.from(tagMap.values()),
-              moments: remote.moments?.length ? remote.moments : nextVault.moments,
-              items: Array.from(localMap.values()),
-            };
-          }
+          changed = true;
         }
       }
 
