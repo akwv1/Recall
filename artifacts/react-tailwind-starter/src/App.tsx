@@ -695,7 +695,7 @@ function RecallApp() {
         />
       )}
       {editItem && <EditModal item={editItem} tags={vault.tags} onClose={() => setEditItem(null)} onSave={saveEdit} />}
-      {tagDraft && <TagEditor tag={tagDraft} moments={vault.moments} customColors={vault.profile.customColors || []} onSaveCustomColors={{customColors) => updateProfile({ customColors })} onClose={() => setTagDraft(null)} onSave={saveTag} />}
+      {tagDraft && <TagEditor tag={tagDraft} moments={vault.moments} customColors={vault.profile.customColors || []} onSaveCustomColors={(customColors) => updateProfile({ customColors })} onClose={() => setTagDraft(null)} onSave={saveTag} />}
       {surprise && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-5" role="dialog" aria-modal="true" aria-label="Surprise memory">
         <div className="w-full max-w-sm rounded-[26px] border border-border bg-card p-5 shadow-xl animate-appear"><div className="mb-4 flex items-center justify-between"><span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-primary"><Shuffle size={14} /> A little nudge</span><CloseButton onClick={() => setSurprise(null)} /></div>
           <MemoryCard item={surprise} tags={vault.tags} onDone={() => { archiveItem(surprise); setSurprise(null); }} onEdit={() => { setEditItem(surprise); setSurprise(null); }} onPreview={setPreview} />
