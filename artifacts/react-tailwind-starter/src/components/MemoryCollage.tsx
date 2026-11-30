@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Shuffle, Sparkles } from "lucide-react";
 import { readableColor, SavedItem, Tag } from "@/lib/recall";
 
@@ -11,6 +11,9 @@ interface MemoryCollageProps {
 export function MemoryCollage({ items, tags, onSelect }: MemoryCollageProps) {
   const [selectedTagId, setSelectedTagId] = useState<string>("all");
   const [seed, setSeed] = useState<number>(0);
+    useEffect(() => {
+    setSeed(0);
+  }, [items.length]);
 
   const pool = useMemo(() => {
     if (selectedTagId === "all") return items;
