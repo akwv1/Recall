@@ -1,0 +1,105 @@
+import { SavedItem, Vault } from "./recall";
+
+const SUPABASE_URL = "https://supabase.co";
+const SUPABASE_KEY = "sb_publishable_yejZsEudNv8NKfBaagXLyQ_2Se-euPV";
+
+const HEADERS = {
+  apikey: SUPABASE_KEY,
+  Authorization: `Bearer ${SUPABASE_KEY}`,
+  "Content-Type": "application/json",
+};
+
+export function generateSyncCode(prefix = "RCL"): string {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let code = "";
+  for (let i = 0; i < 4; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return `${prefix}-${code}`;
+}
+
+export async function pushPersonalVault(syncCode: string, vault: Vault): Promise<boolean> {
+  const code = syncCode.trim().toUpperCase();
+  if (!code) return false;
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/personal_vaults?on_conflict=sync_code`, {
+      method: "POST",
+      headers: { ...HEADERS, Prefer: "resolution=merge-duplicates" },
+      body: JSON.stringify({
+        sync_code: code,
+        vault_json: vault,
+        updated_at: new Date().toISOString(),
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function pullPersonalVault(syncCode: string): Promise<Vault | null> {
+  const code = syncCode.trim().toUpperCase();
+  if (!code) return null;
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/personal_vaults?sync_code=eq.${encodeURIComponent(code)}&select=vault_json`,
+      { headers: HEADERS }
+    );
+    if (!res.ok) return null;
+    const rows = (await res.json()) as { vault_json?: Vault }[];
+    return rows.at(0)?.vault_json ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function pushSharedTagItem(boardCode: string, item: SavedItem): Promise<boolean> {
+  const code = boardCode.trim().toUpperCase();
+  if (!code) return false;
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/shared_tag_items?on_conflict=id`, {
+      method: "POST",
+      headers: { ...HEADERS, Prefer: "resolution=merge-duplicates" },
+      body: JSON.stringify({
+        id: `${code}_${item.id}`,
+        board_code: code,
+        item_json: item,
+        updated_at: new Date().toISOString(),
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteSharedTagItem(boardCode: string, itemId: string): Promise<void> {
+  const code = boardCode.trim().toUpperCase();
+  if (!code) return;
+  try {
+    await fetch(
+      `${SUPABASE_URL}/rest/v1/shared_tag_items?id=eq.${encodeURIComponent(`${code}_${itemId}`)}`,
+      { method: "DELETE", headers: HEADERS }
+    );
+  } catch {
+    // Ignore network errors
+  }
+}
+
+export async function pullSharedTagItems(boardCode: string): Promise<SavedItem[]> {
+  const code = boardCode.trim().toUpperCase();
+  if (!code) return [];
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/shared_tag_items?board_code=eq.${encodeURIComponent(code)}&select=item_json`,
+      { headers: HEADERS }
+    );
+    if (!res.ok) return [];
+    const rows = (await res.json()) as { item_json?: SavedItem }[];
+    return rows
+      .map((r) => r.item_json)
+      .filter((item): item is SavedItem => Boolean(item && item.id));
+  } catch {
+    return [];
+  }
+}
