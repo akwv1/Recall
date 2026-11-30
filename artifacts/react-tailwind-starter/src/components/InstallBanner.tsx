@@ -14,6 +14,9 @@ export function InstallBanner() {
     () => sessionStorage.getItem("recall_browser_mode") === "1"
   );
   const [isStandalone, setIsStandalone] = useState(true);
+  const [hasSaveParam] = useState(
+    () => typeof window !== "undefined" && window.location.search.includes("save=")
+  );
 
   useEffect(() => {
     const standalone =
@@ -33,7 +36,7 @@ export function InstallBanner() {
     return () => window.removeEventListener("beforeinstallprompt", handler);
   }, []);
 
-  if (isStandalone || enteredBrowser) return null;
+  if (isStandalone || enteredBrowser || hasSaveParam) return null;
 
   const handleInstall = async () => {
     if (deferredPrompt) {
