@@ -18,22 +18,26 @@ export function generateSyncCode(prefix = "RCL"): string {
   return `${prefix}-${code}`;
 }
 
-export async function pushPersonalVault(syncCode: string, vault: Vault): Promise<boolean> {
+export async function pushPersonalVault(syncCode: string, vault: Vault): Promise<{ ok: boolean; error?: string }> {
   const code = syncCode.trim().toUpperCase();
-  if (!code) return false;
+  if (!code) return { ok: false, error: "No sync code" };
   try {
     const res = await fetch(`${SUPABASE_URL}/rest/v1/personal_vaults?on_conflict=sync_code`, {
       method: "POST",
-      headers: { ...HEADERS, Prefer: "resolution=merge-duplicates" },
+      headers: { ...HEADERS, Prefer: "resolution=merge-duplicates,return=minimal" },
       body: JSON.stringify({
         sync_code: code,
         vault_json: vault,
         updated_at: new Date().toISOString(),
       }),
     });
-    return res.ok;
-  } catch {
-    return false;
+    if (!res.ok) {
+      const msg = await res.text();
+      return { ok: false, error: `HTTP ${res.status}: ${msg.slice(0, 80)}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Network error" };
   }
 }
 
