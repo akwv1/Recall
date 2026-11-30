@@ -18,7 +18,6 @@ function pickRandomFour(pool: SavedItem[], previousIds: string[], pinNewest: boo
   }
 
   let best = [...pool].sort(() => Math.random() - 0.5).slice(0, 4);
-  // Try up to 8 times to ensure at least one tile or position actually changes
   for (let attempt = 0; attempt < 8; attempt++) {
     const candidate = [...pool].sort(() => Math.random() - 0.5).slice(0, 4);
     const sameOrder =
@@ -62,7 +61,6 @@ export function MemoryCollage({ items, tags, onSelect }: MemoryCollageProps) {
     [pool]
   );
 
-  // Whenever items are added/removed or tag filter changes, immediately show the newest item + 3 random others
   useEffect(() => {
     reshuffle(true);
   }, [items.length, selectedTagId, reshuffle]);
@@ -136,21 +134,7 @@ export function MemoryCollage({ items, tags, onSelect }: MemoryCollageProps) {
           {visibleItems.map((item) => {
             const media = item.photoDataUrl || item.thumbnailUrl;
             const tag = tags.find((t) => t.id === item.tagId);
-               <div className="flex flex-wrap items-center gap-1">
-                 {tag && (
-                   <span
-                     style={{ backgroundColor: tag.color, color: readableColor(tag.color) }}
-                     className="inline-block rounded-full px-2 py-0.5 text-[9px] font-semibold"
-                   >
-                     {tag.name}
-                   </span>
-                 )}
-                 {capsule && (
-                   <span className="inline-block rounded-full bg-black/55 px-2 py-0.5 text-[9px] font-semibold text-white backdrop-blur-xs">
-                     🕰️ {capsule}
-                   </span>
-                 )}
-               </div>
+            const capsule = timeCapsuleLabel(item.createdAt);
             return (
               <button
                 key={item.id}
@@ -172,14 +156,21 @@ export function MemoryCollage({ items, tags, onSelect }: MemoryCollageProps) {
                 )}
 
                 <div className="relative z-10 space-y-1">
-                  {tag && (
-                    <span
-                      style={{ backgroundColor: tag.color, color: readableColor(tag.color) }}
-                      className="inline-block rounded-full px-2 py-0.5 text-[9px] font-semibold"
-                    >
-                      {tag.name}
-                    </span>
-                  )}
+                  <div className="flex flex-wrap items-center gap-1">
+                    {tag && (
+                      <span
+                        style={{ backgroundColor: tag.color, color: readableColor(tag.color) }}
+                        className="inline-block rounded-full px-2 py-0.5 text-[9px] font-semibold"
+                      >
+                        {tag.name}
+                      </span>
+                    )}
+                    {capsule && (
+                      <span className="inline-block rounded-full bg-black/55 px-2 py-0.5 text-[9px] font-semibold text-white backdrop-blur-xs">
+                        🕰️ {capsule}
+                      </span>
+                    )}
+                  </div>
                   <p
                     className={`line-clamp-2 text-xs font-semibold leading-snug ${
                       media ? "text-white" : "text-foreground"
