@@ -1,3 +1,4 @@
+import { MemoryCollage } from "./components/MemoryCollage";
 import { TutorialModal } from "./components/TutorialModal";
 import { InstallBanner } from "./components/InstallBanner";
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -199,6 +200,17 @@ function RecallApp() {
               <Shuffle size={13} /> Surprise me
             </button>
           </div>
+           {vault.profile.collageEnabled !== false && (
+            <div className="mt-5">
+              <MemoryCollage
+                items={activeItems}
+                tags={vault.tags}
+                selectedTagIds={vault.profile.collageTagIds || []}
+                onChangeTags={(collageTagIds) => updateProfile({ collageTagIds })}
+                onPreview={setPreview}
+              />
+            </div>
+          )}
           <div className="no-scrollbar mt-6 flex gap-2 overflow-x-auto pb-2" role="tablist" aria-label="Choose a context moment">
             {[...vault.moments].sort((a, b) => a.order - b.order).map(entry => <button key={entry.id} type="button" role="tab" aria-selected={moment === entry.id} onClick={() => setMoment(entry.id)}
               className={`shrink-0 rounded-full px-3.5 py-2 text-[11px] font-medium transition-colors ${moment === entry.id ? 'bg-foreground text-background' : 'border border-border bg-card text-muted-foreground hover:text-foreground'}`}
