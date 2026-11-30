@@ -1,4 +1,12 @@
 import { ClipboardBanner } from "./components/ClipboardBanner";
+import {
+  generateSyncCode,
+  pushPersonalVault,
+  pullPersonalVault,
+  pushSharedTagItem,
+  deleteSharedTagItem,
+  pullSharedTagItems,
+} from "@/lib/sync";
 import { MemoryCollage } from "./components/MemoryCollage";
 import { TutorialModal } from "./components/TutorialModal";
 import { InstallBanner } from "./components/InstallBanner";
@@ -7,7 +15,7 @@ import { Route, Switch, Router as WouterRouter, useLocation } from 'wouter';
 import {
   Archive, ArrowLeft, ArrowUpRight, CalendarDays, Check, ChevronDown, Clock3, ExternalLink,
   FileDown, FileUp, Filter, ImagePlus, Link2, Moon, Pencil, Plus, Search, Shuffle, Sun,
-  Tag as TagIcon, Trash2, X, BookOpen, Inbox, Sparkles, RotateCcw, ChevronUp, Clock, HelpCircle, CheckSquare, Square,
+  Tag as TagIcon, Trash2, X, BookOpen, Inbox, Sparkles, RotateCcw, ChevronUp, Clock, HelpCircle, CheckSquare, Square, Cloud, Users, Copy,
 } from 'lucide-react';
 import {
   archiveExpired, autoTag, COLORS, compressImage, expiryFor, KeepFor, momentNow, parseBackup,
@@ -53,6 +61,91 @@ function RecallApp() {
     if (!persistVault(next)) { notify('Your browser storage is full. Remove a photo or export a backup, then try again.'); return false; }
     setVault(next); if (message) notify(message); return true;
   };
+    const skipNextPushRef = useRef(false);
+  const [syncing, setSyncing] = useState(false);
+
+  // 1. Pull latest personal vault + any shared tag board items when app opens or regains focus
+  const syncNow = async (silent = true) => {
+    setSyncing(true);
+    try {
+      let nextVault = vault;
+      let changed = false;
+
+      if (nextVault.profile.syncCode) {
+        const remote = await pullPersonalVault(nextVault.profile.syncCode);
+        if (remote && Array.isArray(remote.items)) {
+          // Merge remote items that aren't locally present yet (great for Shortcut Web View -> Home Screen!)
+          const localMap = new Map(nextVault.items.map((i) => [i.id, i]));
+          for (const rItem of remote.items) {
+            if (!localMap.has(rItem.id)) {
+              localMap.set(rItem.id, rItem);
+              changed = true;
+            }
+          }
+          if (changed) {
+            nextVault = { ...nextVault, items: Array.from(localMap.values()) };
+          }
+        }
+      }
+
+      // Pull items from any tags that have a shareCode (e.g. shared with your girlfriend)
+      const sharedTags = nextVault.tags.filter((t) => Boolean(t.shareCode));
+      if (sharedTags.length > 0) {
+        const localMap = new Map(nextVault.items.map((i) => [i.id, i]));
+        for (const tag of sharedTags) {
+          const sharedItems = await pullSharedTagItems(tag.shareCode!);
+          for (const sItem of sharedItems) {
+            const mappedItem: SavedItem = { ...sItem, tagId: tag.id };
+            const existing = localMap.get(mappedItem.id);
+            if (!existing || JSON.stringify(existing) !== JSON.stringify(mappedItem)) {
+              localMap.set(mappedItem.id, mappedItem);
+              changed = true;
+            }
+          }
+        }
+        if (changed) {
+          nextVault = { ...nextVault, items: Array.from(localMap.values()) };
+        }
+      }
+
+      if (changed) {
+        skipNextPushRef.current = true;
+        setVault(nextVault);
+        persistVault(nextVault);
+      }
+      if (!silent) notify("Synced with cloud.");
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  useEffect(() => {
+    void syncNow(true);
+    const onFocus = () => void syncNow(true);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") void syncNow(true);
+    });
+    return () => window.removeEventListener("focus", onFocus);
+  }, [vault.profile.syncCode, vault.tags.map((t) => t.shareCode).join(",")]);
+
+  // 2. Push local changes automatically whenever vault updates
+  useEffect(() => {
+    if (skipNextPushRef.current) {
+      skipNextPushRef.current = false;
+      return;
+    }
+    if (vault.profile.syncCode) {
+      void pushPersonalVault(vault.profile.syncCode, vault);
+    }
+    for (const tag of vault.tags) {
+      if (!tag.shareCode) continue;
+      const itemsInTag = vault.items.filter((i) => i.tagId === tag.id && !i.archivedAt);
+      for (const item of itemsInTag) {
+        void pushSharedTagItem(tag.shareCode, item);
+      }
+    }
+  }, [vault]);
   useEffect(() => {
     const cleaned = archiveExpired(vault.items);
     if (cleaned.some((item, index) => item !== vault.items[index])) updateVault({ ...vault, items: cleaned });
@@ -104,6 +197,8 @@ function RecallApp() {
   function archiveItem(item: SavedItem, reason = 'done') {
     updateVault({ ...vault, items: vault.items.map(current => current.id === item.id
       ? { ...current, archivedAt: new Date().toISOString(), archivedReason: reason } : current) }, reason === 'done' ? 'Tucked away. Nice work.' : 'Moved to archive.');
+    const tag = vault.tags.find(t => t.id === item.tagId);
+    if (tag?.shareCode) void deleteSharedTagItem(tag.shareCode, item.id);
   }
   function restoreItem(item: SavedItem) {
     updateVault({ ...vault, items: vault.items.map(current => current.id === item.id
@@ -112,6 +207,9 @@ function RecallApp() {
   function deleteItem(itemId: string) {
     updateVault({ ...vault, items: vault.items.filter(item => item.id !== itemId) }, 'Permanently deleted.');
     setPendingDelete(null);
+    const target = vault.items.find(i => i.id === itemId);
+    const tag = vault.tags.find(t => t.id === target?.tagId);
+    if (tag?.shareCode) void deleteSharedTagItem(tag.shareCode, itemId);
   }
   function saveEdit(item: SavedItem) {
     updateVault({ ...vault, items: vault.items.map(current => current.id === item.id ? item : current) }, 'Changes saved.');
@@ -404,6 +502,78 @@ function RecallApp() {
               >
                 {vault.profile.collageEnabled !== false ? 'On' : 'Off'}
               </button>
+            </div>
+                        <div className="rounded-2xl border border-border bg-card p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Cloud size={16} className="text-primary" />
+                  <h2 className="text-sm font-semibold">Personal cloud sync</h2>
+                </div>
+                {vault.profile.syncCode && (
+                  <button
+                    type="button"
+                    onClick={() => void syncNow(false)}
+                    disabled={syncing}
+                    className="rounded-full border border-border bg-secondary px-2.5 py-1 text-[10px] font-semibold hover:border-primary/40 disabled:opacity-50"
+                  >
+                    {syncing ? "Syncing…" : "Sync now"}
+                  </button>
+                )}
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Use a private Sync Code to sync your own devices and Apple Shortcuts automatically.
+              </p>
+              {vault.profile.syncCode ? (
+                <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-border bg-secondary/60 px-3 py-2">
+                  <span className="font-mono text-xs font-bold tracking-wider">{vault.profile.syncCode}</span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(vault.profile.syncCode!);
+                        notify("Sync code copied.");
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full bg-card px-2.5 py-1 text-[10px] font-semibold border border-border"
+                    >
+                      <Copy size={11} /> Copy
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateProfile({ syncCode: undefined })}
+                      className="rounded-full px-2 py-1 text-[10px] font-semibold text-muted-foreground hover:text-destructive"
+                    >
+                      Unlink
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const code = generateSyncCode("RCL");
+                      updateProfile({ syncCode: code });
+                      notify(`Sync code ${code} created.`);
+                    }}
+                    className="rounded-full bg-foreground px-3.5 py-1.5 text-xs font-semibold text-background hover:opacity-90"
+                  >
+                    Generate code
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const entered = window.prompt("Enter your existing Sync Code (e.g. RCL-4A9K):");
+                      if (entered && entered.trim()) {
+                        updateProfile({ syncCode: entered.trim().toUpperCase() });
+                        notify("Sync code linked!");
+                      }
+                    }}
+                    className="rounded-full border border-border bg-secondary px-3.5 py-1.5 text-xs font-semibold hover:border-primary/40"
+                  >
+                    Enter existing code
+                  </button>
+                </div>
+              )}
             </div>
             <div className="rounded-2xl border border-border bg-card p-4">
               <div className="flex items-center gap-2"><Clock3 size={16} className="text-primary" /><h2 className="text-sm font-semibold">Default shelf life</h2></div>
@@ -872,12 +1042,24 @@ function EditModal({ item, tags, onClose, onSave }: { item: SavedItem; tags: Tag
 }
 
 function TagEditor({ tag, moments: availableMoments, onClose, onSave }: { tag: Tag; moments: Moment[]; onClose: () => void; onSave: (tag: Tag) => void }) {
-  const [name, setName] = useState(tag.name); const [color, setColor] = useState(tag.color);
-  const [keywords, setKeywords] = useState(tag.triggerKeywords.join(', ')); const [moments, setMoments] = useState<string[]>(tag.contextMoments.filter(value => availableMoments.some(entry => entry.id === value)));
+  const [name, setName] = useState(tag.name);
+  const [color, setColor] = useState(tag.color);
+  const [keywords, setKeywords] = useState(tag.triggerKeywords.join(', '));
+  const [moments, setMoments] = useState<string[]>(tag.contextMoments.filter(value => availableMoments.some(entry => entry.id === value)));
+  const [shareCode, setShareCode] = useState(tag.shareCode || '');
+  const [copiedCode, setCopiedCode] = useState(false);
+
   function toggle(momentId: string) { setMoments(previous => previous.includes(momentId) ? previous.filter(value => value !== momentId) : [...previous, momentId]); }
   function submit() {
     const cleanName = name.trim(); if (!cleanName) return;
-    onSave({ ...tag, name: cleanName, color, triggerKeywords: [...new Set(keywords.split(',').map(value => value.trim()).filter(Boolean))], contextMoments: moments });
+    onSave({
+      ...tag,
+      name: cleanName,
+      color,
+      triggerKeywords: [...new Set(keywords.split(',').map(value => value.trim()).filter(Boolean))],
+      contextMoments: moments,
+      shareCode: shareCode.trim() ? shareCode.trim().toUpperCase() : undefined,
+    });
   }
   return <ModalFrame title={tag.name ? 'Edit tag' : 'New tag'} eyebrow="Make a useful little label" onClose={onClose}>
     <label className="mb-4 block"><span className="mb-1.5 block text-xs font-semibold">Tag name</span><input value={name} onChange={event => setName(event.target.value)} autoFocus maxLength={30} placeholder="A name you'll remember" className="w-full rounded-xl border border-border bg-card px-3.5 py-3 text-sm outline-none focus:border-primary" data-testid="input-tag-name" /></label>
@@ -890,7 +1072,63 @@ function TagEditor({ tag, moments: availableMoments, onClose, onSave }: { tag: T
        </div>
      </div>
      <fieldset className="mb-4"><legend className="mb-2 text-xs font-semibold">Show up in these moments</legend><div className="grid grid-cols-2 gap-2">{[...availableMoments].sort((a, b) => a.order - b.order).map(entry => <button key={entry.id} type="button" aria-pressed={moments.includes(entry.id)} onClick={() => toggle(entry.id)} className={`rounded-xl border px-2.5 py-2.5 text-left text-[11px] font-medium ${moments.includes(entry.id) ? 'border-primary/60 bg-accent/50 text-foreground' : 'border-border bg-card text-muted-foreground'}`} data-testid={`moment-toggle-${entry.id}`}>{moments.includes(entry.id) && <Check size={12} className="mr-1 inline" />}{entry.name}</button>)}</div></fieldset>
-    <label className="block"><span className="mb-1.5 block text-xs font-semibold">Trigger keywords</span><textarea value={keywords} onChange={event => setKeywords(event.target.value)} rows={3} placeholder="flowers, gift, birthday" className="w-full resize-none rounded-xl border border-border bg-card px-3.5 py-3 text-sm outline-none focus:border-primary" data-testid="input-tag-keywords" /><small className="mt-1 block text-[10px] text-muted-foreground">Comma-separated. Longer matches take priority.</small></label>
+    <label className="block"><span className="mb-1.5 block text-xs font-semibold">Trigger keywords</span><textarea value={keywords} onChange={event => setKeywords(event.target.value)} rows={2} placeholder="flowers, gift, birthday" className="w-full resize-none rounded-xl border border-border bg-card px-3.5 py-3 text-sm outline-none focus:border-primary" data-testid="input-tag-keywords" /><small className="mt-1 block text-[10px] text-muted-foreground">Comma-separated. Longer matches take priority.</small></label>
+
+    <div className="mt-4 rounded-2xl border border-border bg-secondary/40 p-3.5">
+      <div className="flex items-center gap-1.5">
+        <Users size={14} className="text-primary" />
+        <span className="text-xs font-semibold">Shared Tag Board (optional)</span>
+      </div>
+      <p className="mt-1 text-[11px] leading-4 text-muted-foreground">
+        Link a code so items saved under this tag sync with someone else—while keeping the rest of your vault private.
+      </p>
+      {shareCode ? (
+        <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2">
+          <span className="font-mono text-xs font-bold tracking-wider">{shareCode}</span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(shareCode);
+                setCopiedCode(true);
+                window.setTimeout(() => setCopiedCode(false), 1800);
+              }}
+              className="inline-flex items-center gap-1 rounded-full border border-border bg-secondary px-2.5 py-1 text-[10px] font-semibold"
+            >
+              <Copy size={11} /> {copiedCode ? 'Copied' : 'Copy'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShareCode('')}
+              className="rounded-full px-2 py-1 text-[10px] font-semibold text-muted-foreground hover:text-destructive"
+            >
+              Unlink
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-2.5 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setShareCode(generateSyncCode('TAG'))}
+            className="rounded-full bg-foreground px-3 py-1.5 text-[11px] font-semibold text-background hover:opacity-90"
+          >
+            Create share code
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const entered = window.prompt('Enter a Shared Tag Code (e.g. TAG-82K9):');
+              if (entered && entered.trim()) setShareCode(entered.trim().toUpperCase());
+            }}
+            className="rounded-full border border-border bg-card px-3 py-1.5 text-[11px] font-semibold hover:border-primary/40"
+          >
+            Join with code
+          </button>
+        </div>
+      )}
+    </div>
+
     <button type="button" onClick={submit} disabled={!name.trim()} className="mt-5 w-full rounded-full bg-foreground py-3 text-sm font-semibold text-background disabled:opacity-40" data-testid="button-save-tag">Save tag</button>
   </ModalFrame>;
 }
