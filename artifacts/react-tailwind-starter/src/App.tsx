@@ -166,8 +166,19 @@ function RecallApp() {
     if (!url) return;
     let title = url;
     let thumbnailUrl: string | undefined;
+    let lookupTarget = url;
     try {
-      const res = await fetch(`https://noembed.com{encodeURIComponent(url)}`);
+      const parsed = new URL(url);
+      if (parsed.hostname === "youtu.be" && parsed.pathname.length > 1) {
+        const videoId = parsed.pathname.slice(1).split("/");
+        lookupTarget = `https://youtube.com{videoId}`;
+      }
+    } catch {
+      // Keep original URL
+    }
+
+    try {
+      const res = await fetch(`https://noembed.com{encodeURIComponent(lookupTarget)}`);
       if (res.ok) {
         const data = (await res.json()) as { title?: string; thumbnail_url?: string };
         if (data.title) title = data.title;
