@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Shuffle, Sparkles } from "lucide-react";
 import { readableColor, SavedItem, Tag } from "@/lib/recall";
 
@@ -8,49 +8,58 @@ interface MemoryCollageProps {
   onSelect: (item: SavedItem) => void;
 }
 
+function pickRandomFour(pool: SavedItem[], previousIds: string[], pinNewest: boolean): SavedItem[] {
+  if (pool.length <= 4) return pool;
+
+  if (pinNewest) {
+    const [newest, ...rest] = pool;
+    const shuffledRest = [...rest].sort(() => Math.random() - 0.5);
+    return [newest, ...shuffledRest.slice(0, 3)];
+  }
+
+  let best = [...pool].sort(() => Math.random() - 0.5).slice(0, 4);
+  // Try up to 8 times to ensure at least one tile or position actually changes
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const candidate = [...pool].sort(() => Math.random() - 0.5).slice(0, 4);
+    const sameOrder =
+      candidate.length === previousIds.length &&
+      candidate.every((item, idx) => item.id === previousIds[idx]);
+    if (!sameOrder) {
+      best = candidate;
+      break;
+    }
+  }
+  return best;
+}
+
 export function MemoryCollage({ items, tags, onSelect }: MemoryCollageProps) {
   const [selectedTagId, setSelectedTagId] = useState<string>("all");
-  const [seed, setSeed] = useState<number>(0);
-    useEffect(() => {
-    setSeed(0);
-  }, [items.length]);
+  const [displayedIds, setDisplayedIds] = useState<string[]>([]);
 
   const pool = useMemo(() => {
     if (selectedTagId === "all") return items;
     return items.filter((item) => item.tagId === selectedTagId);
   }, [items, selectedTagId]);
 
-  const shuffled = useMemo(() => {
-    if (pool.length <= 4) return pool;
+  const reshuffle = useCallback(
+    (pinNewest = false) => {
+      setDisplayedIds((prev) => pickRandomFour(pool, prev, pinNewest).map((i) => i.id));
+    },
+    [pool]
+  );
 
-    // When freshly opened or a new item was just added (seed === 0),
-    // keep the newest item in slot 1 and shuffle the rest
-    if (seed === 0) {
-      const [newest, ...rest] = pool;
-      let s = rest.length * 17 + 1;
-      const nextRand = () => {
-        s = (s * 16807) % 2147483647;
-        return (s - 1) / 2147483646;
-      };
-      for (let i = rest.length - 1; i > 0; i--) {
-        const j = Math.floor(nextRand() * (i + 1));
-        [rest[i], rest[j]] = [rest[j], rest[i]];
-      }
-      return [newest, ...rest.slice(0, 3)];
-    }
+  // Whenever items are added/removed or tag filter changes, immediately show the newest item + 3 random others
+  useEffect(() => {
+    reshuffle(true);
+  }, [items.length, selectedTagId, reshuffle]);
 
-    const copy = [...pool];
-    let s = seed + copy.length * 17 + 1;
-    const nextRand = () => {
-      s = (s * 16807) % 2147483647;
-      return (s - 1) / 2147483646;
-    };
-    for (let i = copy.length - 1; i > 0; i--) {
-      const j = Math.floor(nextRand() * (i + 1));
-      [copy[i], copy[j]] = [copy[j], copy[i]];
-    }
-    return copy.slice(0, 4);
-  }, [pool, seed]);
+  const visibleItems = useMemo(() => {
+    const byId = new Map(pool.map((item) => [item.id, item]));
+    const resolved = displayedIds
+      .map((id) => byId.get(id))
+      .filter((item): item is SavedItem => Boolean(item));
+    return resolved.length > 0 ? resolved : pool.slice(0, 4);
+  }, [pool, displayedIds]);
 
   if (items.length === 0) return null;
 
@@ -65,7 +74,7 @@ export function MemoryCollage({ items, tags, onSelect }: MemoryCollageProps) {
         </div>
         <button
           type="button"
-          onClick={() => setSeed((prev) => prev + 1)}
+          onClick={() => reshuffle(false)}
           disabled={pool.length <= 1}
           className="inline-flex items-center gap-1 rounded-full border border-border bg-secondary/70 px-2.5 py-1 text-[11px] font-semibold text-foreground hover:border-primary/40 disabled:opacity-40 transition"
         >
@@ -108,9 +117,9 @@ export function MemoryCollage({ items, tags, onSelect }: MemoryCollageProps) {
       </div>
 
       {/* 2x2 Collage Grid with Context Captions */}
-      {shuffled.length > 0 ? (
+      {visibleItems.length > 0 ? (
         <div className="mt-3 grid grid-cols-2 gap-2.5">
-          {shuffled.map((item) => {
+          {visibleItems.map((item) => {
             const media = item.photoDataUrl || item.thumbnailUrl;
             const tag = tags.find((t) => t.id === item.tagId);
             return (
